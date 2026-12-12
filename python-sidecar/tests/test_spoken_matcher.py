@@ -175,3 +175,48 @@ def test_fragment_matching_stays_quiet_without_a_reference(emitted):
     assert emitted == []
     assert not any(s.called for s in stages.values())
 
+
+
+def test_ss080_a_matched_reference_reports_its_span_in_the_text():
+    """SS-080: the span SS-081 marks up, measured in the fragment's own text."""
+    from engine.matching.spoken_matcher import SpokenReferenceMatcher
+
+    matcher = SpokenReferenceMatcher()
+    text = "so turn with me to John 3:16 and read it with me"
+    results = matcher.feed(text, timestamp=10.0)
+
+    assert [r["reference"] for r in results] == ["John 3:16"]
+    start, end = results[0]["text_span"]
+    assert text[start:end] == "John 3:16"
+
+
+def test_ss080_a_range_reports_its_canonical_form_and_full_span():
+    from engine.matching.spoken_matcher import SpokenReferenceMatcher
+
+    matcher = SpokenReferenceMatcher()
+    text = "look at Luke 6:13 up till 14 with me"
+    results = matcher.feed(text, timestamp=20.0)
+
+    assert [r["reference"] for r in results] == ["Luke 6:13-14"]
+    start, end = results[0]["text_span"]
+    assert text[start:end] == "Luke 6:13 up till 14"
+
+
+def test_ss080_a_reference_split_across_fragments_reports_only_its_own_part():
+    """The window joins fragments, so a span can start in an earlier one.
+
+    Clipped to the fragment that completed the reference, the span covers the
+    part that fragment holds — never an offset past the end of its text, which
+    is what would make the UI underline the wrong characters.
+    """
+    from engine.matching.spoken_matcher import SpokenReferenceMatcher
+
+    matcher = SpokenReferenceMatcher()
+    assert matcher.feed("now please turn to John", timestamp=30.0) == []
+    tail = "chapter three verse sixteen"
+    results = matcher.feed(tail, timestamp=32.0)
+
+    assert [r["reference"] for r in results] == ["John 3:16"]
+    start, end = results[0]["text_span"]
+    assert 0 <= start < end <= len(tail)
+    assert tail[start:end] == tail

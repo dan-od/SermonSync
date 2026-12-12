@@ -668,19 +668,44 @@ class StreamingTranscriber:
                 "language": seg.get("language", "en"),
                 "latency_ms": latency_ms,
             }
-            await manager.broadcast_json(payload)
-            if epoch != self._epoch:
-                return
 
             # SS-078: Stage 0 on the fragment itself, before sentence
             # assembly. The spoken-reference window dedupes, so the sentence
             # that follows adds no second card — it just no longer has to wait
             # for punctuation or for the speaker's next phrase.
+            #
+            # SS-080: the matching itself runs here, before the broadcast,
+            # rather than in the task below. It costs a tokenise, a regex walk
+            # and a verse lookup — no model — and in exchange the transcription
+            # event can carry each reference's canonical form and the span it
+            # occupies, which is what SS-081 needs to mark up the transcript
+            # without re-parsing it or rewriting the raw text. Only the
+            # broadcast and the session write stay in the task.
+            spoken: list[dict] = []
             if self.matching_enabled:
                 from ..matching.orchestrator import get_orchestrator
 
+                orchestrator = get_orchestrator()
+                spoken = orchestrator.feed_fragment(seg["text"], emit_ts)
+                references = [
+                    {
+                        "reference": ref["reference"],
+                        "start": ref["text_span"][0],
+                        "end": ref["text_span"][1],
+                    }
+                    for ref in spoken
+                    if ref.get("text_span")
+                ]
+                if references:
+                    payload["references"] = references
+
+            await manager.broadcast_json(payload)
+            if epoch != self._epoch:
+                return
+
+            if spoken:
                 asyncio.create_task(
-                    get_orchestrator().match_fragment_and_emit(seg["text"], emit_ts)
+                    orchestrator.emit_fragment_results(seg["text"], spoken)
                 )
 
             # SS-016: assemble fragments into complete sentences and broadcast

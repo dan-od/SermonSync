@@ -39,6 +39,19 @@ export interface SidecarTranscriptionEvent {
   confidence: number;
   language?: string;
   latency_ms?: number;
+  /**
+   * SS-080: scripture references Stage 0 found in this final, each with the
+   * canonical form ("Luke 6:13-14") and the character span it occupies in
+   * `text`. The raw transcript is never rewritten — the span is there so the
+   * UI can mark it up. Present only on finals that name a verse.
+   */
+  references?: TranscriptionReference[];
+}
+
+export interface TranscriptionReference {
+  reference: string;
+  start: number;
+  end: number;
 }
 
 export interface SidecarSentenceEvent {

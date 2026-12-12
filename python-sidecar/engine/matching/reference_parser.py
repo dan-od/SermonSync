@@ -688,6 +688,7 @@ class ReferenceTracker:
         # to a passage whose book we never heard. Cleared by the next spoken
         # book. See _stale_chapter_change.
         self._carry_blocked = False
+        self._last_feed_range: tuple[int, int] | None = None
 
     def reset(self) -> None:
         self.__init__(self.window_seconds, self.context_ttl)
@@ -710,6 +711,10 @@ class ReferenceTracker:
         t_end = t_start if t_end is None else t_end
         if not text:
             return []
+        # SS-080: the global range of the text just fed, so a caller can turn
+        # an emitted reference's stream-wide span into one relative to its own
+        # text. See span_within_last_feed.
+        self._last_feed_range = (self._next_offset, self._next_offset + len(text))
         self._segments.append(_Segment(self._next_offset, text, t_start, t_end))
         self._next_offset += len(text) + 1
         # Drop segments older than the window, but never cut the window inside
@@ -785,6 +790,24 @@ class ReferenceTracker:
         horizon = t_end - max(self.window_seconds, 60.0)
         self._emitted = [r for r in self._emitted if (r.t or 0) >= horizon]
         return new
+
+    def span_within_last_feed(self, ref: SpokenRef) -> tuple[int, int] | None:
+        """`ref`'s character span relative to the text last passed to feed().
+
+        Emitted references carry spans measured across the whole stream,
+        because the rolling window joins several fragments — and a reference
+        can legitimately begin in an earlier one ("John" / "chapter three
+        verse sixteen"). Clipped to the latest fragment, such a reference
+        gives back only the part of itself that fragment holds, and None when
+        it holds none of it (SS-080, for the span SS-081's UI underlines).
+        """
+        if self._last_feed_range is None or ref.start is None or ref.end is None:
+            return None
+        feed_start, feed_end = self._last_feed_range
+        start, end = max(ref.start, feed_start), min(ref.end, feed_end)
+        if start >= end:
+            return None
+        return start - feed_start, end - feed_start
 
     def _stale_chapter_change(
         self,

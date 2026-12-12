@@ -262,14 +262,30 @@ class PipelineOrchestrator:
         deciding whether to spend the guessing stages, and on half a phrase it
         would fire on text that names no verse yet.
         """
+        spoken = self.feed_fragment(fragment, timestamp)
+        return await self.emit_fragment_results(fragment, spoken)
+
+    def feed_fragment(self, fragment: str, timestamp: float | None = None) -> list[dict]:
+        """Stage 0 over a final fragment, without emitting anything.
+
+        SS-080: separate from the emit so the caller can put each reference's
+        canonical form and character span into the transcription event before
+        broadcasting it. Cheap enough to run on the hot path — tokenising,
+        a regex walk and a verse lookup, no model — which is the reason the
+        event can carry them at all.
+        """
         try:
             spoken = self._spoken_m().feed(
                 fragment, timestamp if timestamp is not None else time.time()
             )
         except Exception:
             logger.exception("stage 0 (spoken references) failed on fragment")
-            return None
+            return []
         self._fragments_fed.append(_normalize_for_coverage(fragment))
+        return spoken
+
+    async def emit_fragment_results(self, fragment: str, spoken: list[dict]) -> dict | None:
+        """Broadcast the cards for references feed_fragment already found."""
         if not spoken:
             return None
         payload = {
