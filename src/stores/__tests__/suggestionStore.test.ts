@@ -37,6 +37,55 @@ describe("suggestionStore", () => {
     expect(state.cards[0].text).toBe("high");
   });
 
+  it("brings a repeated reference back to the top of the deck (SS-080)", () => {
+    const store = useSuggestionStore.getState();
+    const card = (id: string, book: string, chapter: number, verse: number) => ({
+      id,
+      reference: { book, chapter, verse },
+      text: id,
+      confidence: 0.95,
+      pipelineStage: 0 as const,
+      status: "pending" as const,
+      version: "KJV",
+      themes: [],
+    });
+
+    // A passage is read, then others arrive and bury it.
+    store.addCard(card("ezekiel-25", "Ezekiel", 36, 25));
+    store.addCards([card("later-a", "John", 3, 16), card("later-b", "Romans", 8, 28)]);
+
+    const refs = useSuggestionStore.getState().cards.map((c) => c.reference.book);
+    expect(refs).toEqual(["John", "Romans", "Ezekiel"]);
+
+    // The preacher comes back to it minutes later: same card, now on top,
+    // and not a second copy of it.
+    store.addCard(card("ezekiel-25-again", "Ezekiel", 36, 25));
+
+    const after = useSuggestionStore.getState().cards;
+    expect(after).toHaveLength(3);
+    expect(after[0].reference).toEqual({ book: "Ezekiel", chapter: 36, verse: 25 });
+  });
+
+  it("keeps a repeat's first sighting as the card's age (SS-080)", () => {
+    const store = useSuggestionStore.getState();
+    const base = {
+      reference: { book: "Luke", chapter: 11, verse: 1 },
+      text: "and it came to pass",
+      confidence: 0.95,
+      pipelineStage: 0 as const,
+      status: "pending" as const,
+      version: "KJV",
+      themes: [],
+    };
+
+    store.addCard({ ...base, id: "first", createdAt: 1_000 });
+    store.addCard({ ...base, id: "repeat", createdAt: 500_000 });
+
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards).toHaveLength(1);
+    expect(cards[0].createdAt).toBe(1_000);
+  });
+
   it("ingests sidecar suggestions and applies themes", () => {
     useSuggestionStore.getState().ingestSuggestions(
       {

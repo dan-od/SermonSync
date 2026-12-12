@@ -57,15 +57,27 @@ function mergeCards(existing: SuggestionCard[], incoming: SuggestionCard[]) {
     }
 
     const current = deck[index];
-    if (next.confidence >= current.confidence) {
-      deck[index] = {
-        ...current,
-        ...next,
-        pinned: current.pinned,
-        status: current.status,
-        createdAt: current.createdAt ?? next.createdAt,
-      };
-    }
+    const merged =
+      next.confidence >= current.confidence
+        ? {
+            ...current,
+            ...next,
+            pinned: current.pinned,
+            status: current.status,
+            createdAt: current.createdAt ?? next.createdAt,
+          }
+        : current;
+
+    // SS-080: a card already in the deck comes back to the top rather than
+    // being updated where it sits. Preachers return to a passage minutes
+    // later, and the fixture has such a reading — Ezekiel 36:25 and :26
+    // recapped some three minutes on. Before this the second mention changed
+    // nothing an operator could see: the card stayed buried under whatever
+    // had arrived since, which reads as the reference having been missed.
+    // The deck is rendered in array order, so moving it is the whole fix.
+    // createdAt stays the first sighting, since it is the card's age.
+    deck.splice(index, 1);
+    newCards.push(merged);
   }
 
   return [...newCards, ...deck].slice(0, MAX_DECK_SIZE);
