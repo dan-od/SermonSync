@@ -7,7 +7,6 @@ import { setActiveBibleVersion } from "../../../lib/sidecarClient";
 import { useConfigStore } from "../../../stores/configStore";
 import { useScriptureNavigatorStore } from "../../../stores/scriptureNavigatorStore";
 import type { BibleBook, BibleBookPayload, BibleImportResult, BibleVerse, BibleVersionEntry, LocalBibleEntry, ScriptureSearchMode, SearchableLibraryTabProps } from "../types";
-import { slideActionButtonStyle } from "../styles";
 import { PaneEmpty } from "../shared";
 import { isTauriRuntime, normalizeSearch } from "../utils";
 import { fetchBibleJson, referenceLabel, toProjectorSlide } from "./bibleApi";
@@ -40,7 +39,6 @@ export function ScripturesTab({
   const [selectedChapter, setSelectedChapter] = useState<number | null>(null);
   const [selectedVerse, setSelectedVerse] = useState<number | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
-  const [scriptureClickAction, setScriptureClickAction] = useState<"preview" | "live">("live");
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -489,58 +487,131 @@ export function ScripturesTab({
     [loadCatalog],
   );
 
-  const handleTextClick = (book: string, chapter: number, verse: BibleVerse) => {
+  /**
+   * SS-081: a verse row behaves exactly like a suggestion card — one click
+   * previews, two send it live.
+   *
+   * This replaces a "Preview First / Live" toggle that defaulted to Live, so a
+   * single click put a verse on air. Two rules for the same gesture in one
+   * workspace is one too many, and the riskier of the two was the default.
+   */
+  const selectVerse = (book: string, chapter: number, verse: BibleVerse) => {
     const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
     setSelectedReference(referenceLabel(slide));
+    setSelectedVerse(verse.verse);
     onSelectedScriptureChange?.(slide);
-    if (scriptureClickAction === "preview") {
-      onPreviewSlide(slide);
-    } else {
-      onSendLive(slide);
-    }
+    return slide;
+  };
+
+  const handleTextClick = (book: string, chapter: number, verse: BibleVerse) => {
+    onPreviewSlide(selectVerse(book, chapter, verse));
   };
 
   const handleTextDoubleClick = (book: string, chapter: number, verse: BibleVerse) => {
-    if (scriptureClickAction === "live") {
-      return;
-    }
-    const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
-    setSelectedReference(referenceLabel(slide));
-    onSelectedScriptureChange?.(slide);
-    onSendLive(slide);
+    onSendLive(selectVerse(book, chapter, verse));
   };
 
   const handleTextKeyDown = (event: React.KeyboardEvent, book: string, chapter: number, verse: BibleVerse) => {
-    if (event.key !== "Enter") {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onSendLive(selectVerse(book, chapter, verse));
       return;
     }
 
-    event.preventDefault();
-    const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
-    setSelectedReference(referenceLabel(slide));
-    onSelectedScriptureChange?.(slide);
-    if (scriptureClickAction === "preview") {
-      onPreviewSlide(slide);
-    } else {
-      onSendLive(slide);
+    // SS-081: up and down move the preview selection. These are handled on the
+    // verse row rather than on the document, which is what scopes them to the
+    // panel: the operator typing in the transcript inject box never has an
+    // arrow key taken from them, because the event never starts in a row.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
     }
+    event.preventDefault();
+
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const index = displayedVerseRows.findIndex(
+      (row) => row.chapter === chapter && row.verse.verse === verse.verse,
+    );
+    const target = index === -1 ? undefined : displayedVerseRows[index + step];
+    if (!target) {
+      return; // Top or bottom of the list: stay put rather than wrapping.
+    }
+
+    onPreviewSlide(selectVerse(target.book, target.chapter, target.verse));
+    // Focus follows the selection so the next arrow key continues from here.
+    // Safe to move it: this only runs because focus was already in a row.
+    verseRowRefs.current.get(target.verse.verse)?.focus();
   };
 
+  /**
+   * SS-081: step the live verse through the chapter, and across chapters.
+   *
+   * This used to wrap with a modulo, so NEXT on the last verse of a chapter
+   * jumped back to its first — which is never what a preacher reading
+   * straight through wants. It now carries on into the next chapter, and PREV
+   * into the last verse of the previous one. At either end of the *book* it
+   * stops rather than rolling into a neighbouring book: the operator asked to
+   * read on, not to change book, and silently landing in Judges while the
+   * header still says Joshua is worse than nothing happening.
+   *
+   * A range card needs no special handling here. Its verses are ordinary
+   * consecutive verses, so stepping walks the range and then continues past
+   * it, which is the behaviour asked for.
+   */
   const navigateVerses = useCallback(
     (direction: -1 | 1) => {
-      const verses = selectedChapterData?.verses ?? [];
-      if (!activeBookPayload || !selectedChapter || verses.length === 0) return;
+      if (!activeBookPayload || selectedChapter == null) return;
 
-      const currentIndex = verses.findIndex(
+      const chapters = activeBookPayload.chapters;
+      const chapterIndex = chapters.findIndex((chapter) => chapter.number === selectedChapter);
+      if (chapterIndex === -1) return;
+
+      const verses = chapters[chapterIndex].verses ?? [];
+      if (verses.length === 0) return;
+
+      const go = (targetChapterIndex: number, targetVerseIndex: number) => {
+        const chapter = chapters[targetChapterIndex];
+        const verse = chapter.verses[targetVerseIndex];
+        if (!verse) return;
+        // Setting the selection as well as sending live is what keeps the
+        // centred scroll following along, so the operator can see what is
+        // coming up next rather than only what is on air.
+        if (chapter.number !== selectedChapter) {
+          setSelectedChapter(chapter.number);
+        }
+        setSelectedVerse(verse.verse);
+        const slide = toProjectorSlide(activeBookPayload.book.name, chapter.number, verse, selectedDisplayName);
+        setSelectedReference(referenceLabel(slide));
+        onPreviewSlide(slide);
+        onSendLive(slide);
+      };
+
+      // Prefer where the operator actually is: what is on air, else what is
+      // selected. With neither, stepping starts at the top of the chapter.
+      const liveIndex = verses.findIndex(
         (verse) => referenceLabel(toProjectorSlide(activeBookPayload.book.name, selectedChapter, verse, selectedDisplayName)) === liveReference,
       );
-      const nextIndex = (currentIndex + direction + verses.length) % verses.length;
-      const nextVerse = verses[nextIndex];
-      const nextSlide = toProjectorSlide(activeBookPayload.book.name, selectedChapter, nextVerse, selectedDisplayName);
-      onPreviewSlide(nextSlide);
-      onSendLive(nextSlide);
+      const selectedIndex = selectedVerse != null ? verses.findIndex((verse) => verse.verse === selectedVerse) : -1;
+      const currentIndex = liveIndex !== -1 ? liveIndex : selectedIndex;
+      if (currentIndex === -1) {
+        go(chapterIndex, 0);
+        return;
+      }
+
+      const nextIndex = currentIndex + direction;
+      if (nextIndex >= 0 && nextIndex < verses.length) {
+        go(chapterIndex, nextIndex);
+        return;
+      }
+
+      const nextChapterIndex = chapterIndex + direction;
+      if (nextChapterIndex < 0 || nextChapterIndex >= chapters.length) {
+        return; // First or last chapter of the book: stop here.
+      }
+      const nextChapterVerses = chapters[nextChapterIndex].verses ?? [];
+      if (nextChapterVerses.length === 0) return;
+      go(nextChapterIndex, direction === 1 ? 0 : nextChapterVerses.length - 1);
     },
-    [activeBookPayload, liveReference, onPreviewSlide, onSendLive, selectedChapter, selectedChapterData?.verses, selectedDisplayName],
+    [activeBookPayload, liveReference, onPreviewSlide, onSendLive, selectedChapter, selectedDisplayName, selectedVerse],
   );
 
   useEffect(() => {
@@ -717,26 +788,6 @@ export function ScripturesTab({
 
         <ScripturePane
           title={textSearchQuery ? "Search Results" : "Verse"}
-          action={
-            <div role="group" aria-label="Scripture click action" style={{ display: "flex", overflow: "hidden", borderRadius: "var(--radius-sm)" }}>
-              <button
-                type="button"
-                aria-pressed={scriptureClickAction === "preview"}
-                onClick={() => setScriptureClickAction("preview")}
-                style={slideActionButtonStyle(scriptureClickAction === "preview")}
-              >
-                Preview First
-              </button>
-              <button
-                type="button"
-                aria-pressed={scriptureClickAction === "live"}
-                onClick={() => setScriptureClickAction("live")}
-                style={slideActionButtonStyle(scriptureClickAction === "live")}
-              >
-                Live
-              </button>
-            </div>
-          }
         >
           {displayedVerseRows.map(({ book, chapter, verse }) => {
             const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
