@@ -52,9 +52,22 @@ export function ScripturesTab({
   // payload finishes loading — otherwise loadBook's "default to chapter 1" reset wins the race.
   const pendingReferenceRef = useRef<{ book: string; chapter: number; verse: number | null } | null>(null);
   const verseRowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  // SS-081b: the Book and Chapter columns scroll to what is open, the same way
+  // the Verse column already did. Opening Mark from a card selected Mark but
+  // left the Book column sitting at Genesis, so the panel looked like it had
+  // ignored the click until the operator scrolled sixty books down.
+  const bookCellRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const chapterCellRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   // SS-081: the span a range card asked for, so every verse in it is marked
   // and not only the one that goes on air.
   const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
+  // SS-081b: bumped every time something asks for a verse to be brought into
+  // view — a card click, a transcript chip, a verse going live. The centring
+  // effect keys on it as well as on the verse number, because clicking the
+  // same card twice leaves selectedVerse unchanged and the operator still
+  // expects the row to be found. Without it, re-opening a card that is already
+  // selected but scrolled off screen did nothing at all.
+  const [centreNonce, setCentreNonce] = useState(0);
   // SS-081: set when the verse on air has no counterpart in the version the
   // operator just picked (versification differences). Shown in the Verse
   // column; the old version stays on air.
@@ -271,6 +284,12 @@ export function ScripturesTab({
     const { book, chapter, verse, verseEnd } = navigationRequest;
     const timeoutId = window.setTimeout(() => {
       setHighlightRange(verseEnd != null ? { start: verse, end: verseEnd } : null);
+      // SS-081b: mark the verse as the selected one here, not only in the
+      // verse column's own click handler. A card click reaches the panel
+      // through this request, so without it selectedReference kept whatever
+      // the operator last clicked and the opened verse drew no highlight.
+      setSelectedReference(`${book} ${chapter}:${verse}`);
+      setCentreNonce((n) => n + 1);
 
       if (selectedBook !== book) {
         pendingReferenceRef.current = { book, chapter, verse };
@@ -287,6 +306,52 @@ export function ScripturesTab({
     return () => window.clearTimeout(timeoutId);
   }, [clearNavigationRequest, navigationRequest, selectedBible?.available, selectedBook, selectedChapter]);
 
+  // SS-081b: keep the Book and Chapter columns showing what is open.
+  useEffect(() => {
+    if (selectedBook == null) {
+      return;
+    }
+    centreVerseRow(bookCellRefs.current.get(selectedBook));
+  }, [selectedBook, filteredBooks, centreNonce]);
+
+  useEffect(() => {
+    if (selectedChapter == null) {
+      return;
+    }
+    centreVerseRow(chapterCellRefs.current.get(selectedChapter));
+  }, [selectedChapter, filteredChapterNumbers, centreNonce]);
+
+  // SS-081b: the highlight follows whatever is on air.
+  //
+  // The verse column used to mark the live verse only while nothing else was
+  // selected, so sending Mark 1:35 live with Mark 1 already listed left 1:35
+  // unmarked: selectedReference still held the row the operator had clicked
+  // before, and the live branch was guarded on it being null. Sending a verse
+  // live is the strongest statement of where the operator is, so it now takes
+  // the selection with it and brings the row into view. Scoped to the chapter
+  // on screen — going live from a card in another book navigates through the
+  // navigation request above instead, and this must not fight it.
+  useEffect(() => {
+    if (!liveReference || selectedBook == null || selectedChapter == null) {
+      return;
+    }
+    const match = displayedVerseRows.find(
+      ({ book, chapter, verse }) =>
+        `${book} ${chapter}:${verse.verse}` === liveReference,
+    );
+    if (!match) {
+      return;
+    }
+    // Deferred for the same reason as the navigation request above: setting
+    // state straight out of an effect cascades renders.
+    const timeoutId = window.setTimeout(() => {
+      setSelectedReference(liveReference);
+      setSelectedVerse(match.verse.verse);
+      setCentreNonce((n) => n + 1);
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [liveReference, displayedVerseRows, selectedBook, selectedChapter]);
+
   // Scroll the resolved verse into view once its row exists, e.g. after a
   // reference search or a card being opened. Centred, and skipped when the row
   // is already comfortably on screen — see centreVerseRow.
@@ -295,7 +360,7 @@ export function ScripturesTab({
       return;
     }
     centreVerseRow(verseRowRefs.current.get(selectedVerse));
-  }, [selectedVerse, displayedVerseRows]);
+  }, [selectedVerse, displayedVerseRows, centreNonce]);
 
   const loadCatalog = useCallback(
     async (preferredVersion?: string) => {
@@ -848,6 +913,13 @@ export function ScripturesTab({
           {filteredBooks.map((entry) => (
             <ScriptureCellButton
               key={entry.name}
+              cellRef={(el) => {
+                if (el) {
+                  bookCellRefs.current.set(entry.name, el);
+                } else {
+                  bookCellRefs.current.delete(entry.name);
+                }
+              }}
               isActive={selectedBook === entry.name}
               onClick={() => {
                 setSelectedBook(entry.name);
@@ -866,6 +938,13 @@ export function ScripturesTab({
           {filteredChapterNumbers.map((chapterNumber) => (
             <ScriptureCellButton
               key={chapterNumber}
+              cellRef={(el) => {
+                if (el) {
+                  chapterCellRefs.current.set(chapterNumber, el);
+                } else {
+                  chapterCellRefs.current.delete(chapterNumber);
+                }
+              }}
               align="center"
               isActive={selectedChapter === chapterNumber}
               onClick={() => {
@@ -940,6 +1019,9 @@ export function ScripturesTab({
               && chapter === selectedChapter
               && verse.verse >= highlightRange.start
               && verse.verse <= highlightRange.end;
+            const isLiveRow = liveReference === label;
+            const isSelectedRow = selectedReference === label;
+            const isPreviewRow = previewReference === label;
 
             return (
               <div key={`${book}-${chapter}-${verse.verse}`} style={{ position: "relative" }}>
@@ -962,20 +1044,19 @@ export function ScripturesTab({
                   gridTemplateColumns: textSearchQuery ? "96px minmax(0, 1fr)" : "56px minmax(0, 1fr)",
                   gap: "var(--space-2)",
                   padding: "8px 12px",
-                  background: selectedReference === label || (selectedReference === null && (liveReference === label || previewReference === label))
+                  background: isLiveRow || isSelectedRow || isPreviewRow
                     ? "var(--color-primary-muted)"
                     : inHighlightRange
                       ? "var(--bg-elevated)"
                       : "transparent",
                   border: "none",
-                  borderLeft:
-                    selectedReference === label
+                  // Live wins the marker: the operator needs to see what is on
+                  // the screen even while previewing somewhere else.
+                  borderLeft: isLiveRow
+                    ? "2px solid var(--color-success)"
+                    : isSelectedRow || isPreviewRow
                       ? "2px solid var(--color-primary)"
-                      : selectedReference === null && liveReference === label
-                      ? "2px solid var(--color-success)"
-                      : selectedReference === null && previewReference === label
-                        ? "2px solid var(--color-primary)"
-                        : "2px solid transparent",
+                      : "2px solid transparent",
                   color: "var(--fg-base)",
                   cursor: "pointer",
                   outline: "none",
@@ -988,11 +1069,7 @@ export function ScripturesTab({
                     flexDirection: "column",
                     gap: "2px",
                     minWidth: 0,
-                    color: selectedReference === label
-                      ? "var(--color-primary)"
-                      : selectedReference === null && liveReference === label
-                        ? "var(--color-success)"
-                        : "var(--color-primary)",
+                    color: isLiveRow ? "var(--color-success)" : "var(--color-primary)",
                     fontFamily: "var(--font-mono)",
                     fontSize: "var(--text-xs)",
                     fontWeight: 700,

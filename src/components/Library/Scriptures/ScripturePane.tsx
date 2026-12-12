@@ -54,6 +54,7 @@ export function ScriptureCellButton({
   hovered = false,
   trackHover = true,
   songId,
+  cellRef,
 }: {
   children: React.ReactNode;
   isActive?: boolean;
@@ -70,6 +71,12 @@ export function ScriptureCellButton({
   hovered?: boolean;
   trackHover?: boolean;
   songId?: string;
+  /**
+   * SS-081b: lets a column scroll its active cell into view. A plain callback
+   * ref rather than forwardRef, because every caller only ever wants to stash
+   * the element in a map keyed by book name or chapter number.
+   */
+  cellRef?: (el: HTMLButtonElement | null) => void;
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const activeColor = isLive ? "var(--color-success)" : isPreview ? "var(--color-primary)" : "var(--color-primary)";
@@ -78,6 +85,7 @@ export function ScriptureCellButton({
 
   return (
     <button
+      ref={cellRef}
       type="button"
       data-song-id={songId}
       disabled={isDisabled}

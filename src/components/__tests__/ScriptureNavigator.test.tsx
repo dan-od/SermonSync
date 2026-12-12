@@ -386,6 +386,76 @@ describe("scripture navigator (SS-081)", () => {
     expect(container.textContent).toContain("still live");
   });
 
+  // SS-081b -----------------------------------------------------------------
+
+  it("marks the live verse even when another row is selected", async () => {
+    await render();
+    await settle();
+
+    // Select 3:1, then put 3:3 on air from elsewhere (a card, a shortcut).
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 1 });
+    });
+    await settle();
+
+    sentLive.push({
+      reference: { book: "John", chapter: 3, verse: 3 },
+      text: "Except a man be born again",
+      version: "TEST",
+    });
+    await render();
+    await settle();
+
+    // The regression: the live branch used to be guarded on nothing being
+    // selected, so Mark 1:35 going live with Mark 1 listed drew no highlight.
+    const liveRow = verseRow("Except a man be born again")!;
+    expect(liveRow.style.borderLeft).toContain("var(--color-success)");
+  });
+
+  it("re-centres a card that is opened again while already selected", async () => {
+    await render();
+    await settle();
+
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 2 });
+    });
+    await settle();
+
+    const scrollIntoView = (Element.prototype as unknown as { scrollIntoView: ReturnType<typeof vi.fn> }).scrollIntoView;
+    scrollIntoView.mockClear();
+
+    // The same verse again: selectedVerse does not change, so without the
+    // centre nonce the effect never re-runs and a row scrolled out of sight
+    // stays out of sight.
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 2 });
+    });
+    await settle();
+
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("scrolls the Book and Chapter columns to what the card opened", async () => {
+    await render();
+    await settle();
+
+    const scrollIntoView = (Element.prototype as unknown as { scrollIntoView: ReturnType<typeof vi.fn> }).scrollIntoView;
+    scrollIntoView.mockClear();
+
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 2, verse: 11 });
+    });
+    await settle();
+
+    // The book cell, the chapter cell and the verse row all ask to be shown.
+    // Before this the Book column sat where it was, so opening Mark from a card
+    // left the panel looking like it had ignored the click.
+    const scrolled = scrollIntoView.mock.instances as unknown as HTMLElement[];
+    const scrolledText = scrolled.map((el) => el?.textContent ?? "");
+    expect(scrolledText.some((text) => text.trim() === "John")).toBe(true);
+    expect(scrolledText.some((text) => text.trim() === "2")).toBe(true);
+  });
+
   it("sends live on Enter from a verse row", async () => {
     await render();
     await settle();
