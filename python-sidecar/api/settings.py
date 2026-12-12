@@ -12,7 +12,12 @@ import os
 from typing import Any
 
 from engine.config.store import get_store
-from engine.matching.orchestrator import SPOKEN_ONLY_SETTING, get_orchestrator, setting_as_bool
+from engine.matching.orchestrator import (
+    INTERIM_STAGE0_SETTING,
+    SPOKEN_ONLY_SETTING,
+    get_orchestrator,
+    setting_as_bool,
+)
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -51,4 +56,7 @@ def put_setting(req: SettingUpdate) -> dict:
     elif req.key == SPOKEN_ONLY_SETTING:
         # SS-075: takes effect on the next sentence, no restart needed.
         get_orchestrator().spoken_only = setting_as_bool(req.value)
+    elif req.key == INTERIM_STAGE0_SETTING:
+        # SS-082: takes effect on the next interim pass.
+        get_orchestrator().interim_stage0 = setting_as_bool(req.value)
     return {"key": req.key, "value": req.value}

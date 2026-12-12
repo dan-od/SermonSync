@@ -565,6 +565,16 @@ class StreamingTranscriber:
         if not text or stale:
             return
         transcript_buffer.add_fragment(text, is_final=False, timestamp=time.time())
+        # SS-082: Stage 0 over the interim itself. Gated inside the
+        # orchestrator (`matching.interim_stage0`) and reached only from here,
+        # so a machine running no interims runs no interim matching either.
+        if self.matching_enabled:
+            from ..matching.orchestrator import get_orchestrator
+
+            try:
+                await get_orchestrator().emit_interim_results(text)
+            except Exception:  # pragma: no cover - never kill the interim feed
+                logger.exception("interim stage 0 failed")
         await manager.broadcast_json(
             {
                 "type": "transcription",
@@ -735,7 +745,9 @@ class StreamingTranscriber:
             if epoch != self._epoch:
                 return
 
-            if spoken:
+            # SS-082: also when there is nothing to suggest — a provisional
+            # card that no final confirms is taken back here.
+            if spoken or (self.matching_enabled and orchestrator.has_interim_retractions()):
                 asyncio.create_task(
                     orchestrator.emit_fragment_results(seg["text"], spoken)
                 )

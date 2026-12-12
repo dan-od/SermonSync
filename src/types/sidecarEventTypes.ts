@@ -78,12 +78,33 @@ export interface SidecarSuggestionResult {
   confidence_pct: number;
   stage: number;
   source_stages: number[];
+  /**
+   * SS-082: raised from interim (not yet revised) transcription text and not
+   * yet confirmed by a final. Sent on every result, `false` included — the
+   * deck merges an incoming card over the one it holds, so a final's card has
+   * to carry `false` explicitly to clear an earlier `true`.
+   */
+  provisional?: boolean;
 }
 
 export interface SidecarSuggestionsEvent {
   type: "suggestions";
   sentence: string;
   results: SidecarSuggestionResult[];
+}
+
+/**
+ * SS-082: a provisional suggestion no final confirmed. Identified by passage
+ * rather than by card id, because the sidecar never sees the deck's ids, and
+ * without the version, which the operator may have switched since.
+ */
+export interface SidecarSuggestionRetractedEvent {
+  type: "suggestion_retracted";
+  reference: string;
+  book: string;
+  chapter: number;
+  verse: number;
+  reason: string;
 }
 
 export interface SidecarContextUpdateEvent {
@@ -189,5 +210,6 @@ export type SidecarWsEvent =
   | SidecarTranscriptionEvent
   | SidecarSentenceEvent
   | SidecarSuggestionsEvent
+  | SidecarSuggestionRetractedEvent
   | SidecarContextUpdateEvent
   | SidecarSystemStatusEvent;
