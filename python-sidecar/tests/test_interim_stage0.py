@@ -197,6 +197,8 @@ def live_orchestrator():
 
 
 def _emitting_orchestrator(monkeypatch, **kwargs):
+    """Capture both paths: suggestions go through _emit (which archives them),
+    retractions straight to the hub (they are not suggestions)."""
     sent = []
     orch = PipelineOrchestrator(**kwargs)
 
@@ -204,6 +206,7 @@ def _emitting_orchestrator(monkeypatch, **kwargs):
         sent.append(payload)
 
     monkeypatch.setattr(orch, "_emit", capture)
+    monkeypatch.setattr(orch_mod.manager, "broadcast_json", capture)
     return orch, sent
 
 
@@ -262,6 +265,26 @@ def test_the_retraction_is_broadcast_with_the_next_fragment(monkeypatch):
     assert sent[0]["reference"] == "John 3:16"
     assert sent[0]["reason"] == "unconfirmed"
     assert not orch.has_interim_retractions()
+
+
+def test_a_retraction_is_not_archived_as_a_suggestion(monkeypatch):
+    """The session archive should hold the readings that were made, not a
+    provisional card's withdrawal dressed up as one."""
+    orch = PipelineOrchestrator(interim_stage0=True)
+    archived, broadcast = [], []
+
+    async def to_hub(payload):
+        broadcast.append(payload)
+
+    monkeypatch.setattr(orch_mod.manager, "broadcast_json", to_hub)
+    monkeypatch.setattr(orch, "_emit", lambda payload: archived.append(payload))
+    orch._interim_retractions.append({
+        "reference": "John 3:16", "book": "John", "chapter": 3, "verse": 16,
+    })
+    asyncio.run(orch.emit_fragment_results("nothing to see", []))
+
+    assert [p["type"] for p in broadcast] == ["suggestion_retracted"]
+    assert archived == []
 
 
 def test_no_retraction_when_the_stage_is_off(monkeypatch):

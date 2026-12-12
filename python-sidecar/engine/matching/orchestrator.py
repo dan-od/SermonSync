@@ -360,7 +360,11 @@ class PipelineOrchestrator:
         """Broadcast the cards for references feed_fragment already found, and
         take back any provisional card the finals never confirmed (SS-082)."""
         while self._interim_retractions:
-            await self._emit({
+            # Broadcast, not _emit: a retraction is not a suggestion and has no
+            # business in the session archive as one. What the archive should
+            # hold is the reading that was made, and the card the provisional
+            # one was taken back in favour of is recorded on its own.
+            await manager.broadcast_json({
                 "type": "suggestion_retracted",
                 **self._interim_retractions.pop(0),
                 "reason": "unconfirmed",
