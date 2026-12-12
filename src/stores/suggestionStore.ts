@@ -35,6 +35,36 @@ function cardKey(card: Pick<SuggestionCard, "reference" | "version">) {
   return `${card.reference.book}:${card.reference.chapter}:${card.reference.verse}:${card.version}`;
 }
 
+/**
+ * SS-081: does `candidate` name a verse that `card` already covers?
+ *
+ * A preacher who announces "Luke 6:13 to 24" and then reads verse 17 out of it
+ * produces both a range card and a single-verse card for the same passage. The
+ * second is not new information — it is part of the first — so it merges into
+ * the range rather than splitting the operator's attention across two cards for
+ * one reading. Only this direction: a range arriving later is a genuinely wider
+ * passage and keeps its own card.
+ */
+function isInsideRange(
+  card: Pick<SuggestionCard, "reference" | "version">,
+  candidate: Pick<SuggestionCard, "reference" | "version">,
+) {
+  const end = card.reference.verseEnd;
+  if (end == null || end <= card.reference.verse) {
+    return false;
+  }
+  if (candidate.reference.verseEnd != null) {
+    return false;
+  }
+  return (
+    card.version === candidate.version
+    && card.reference.book === candidate.reference.book
+    && card.reference.chapter === candidate.reference.chapter
+    && candidate.reference.verse >= card.reference.verse
+    && candidate.reference.verse <= end
+  );
+}
+
 function mergeCards(existing: SuggestionCard[], incoming: SuggestionCard[]) {
   const deck = existing.map((card) => ({
     ...card,
@@ -50,8 +80,17 @@ function mergeCards(existing: SuggestionCard[], incoming: SuggestionCard[]) {
       pinned: candidate.pinned ?? false,
     };
     const key = cardKey(next);
-    const index = deck.findIndex((card) => cardKey(card) === key);
+    let index = deck.findIndex((card) => cardKey(card) === key);
     if (index === -1) {
+      // No card for this exact verse — but a range card may already cover it.
+      index = deck.findIndex((card) => isInsideRange(card, next));
+      if (index !== -1) {
+        // Keep the range card as it stands (its reference and text describe
+        // the whole passage) and simply bring it back to the top.
+        const [range] = deck.splice(index, 1);
+        newCards.push(range);
+        continue;
+      }
       newCards.push(next);
       continue;
     }
@@ -105,6 +144,7 @@ export const useSuggestionStore = create<SuggestionStore>((set) => ({
           book: result.book,
           chapter: result.chapter,
           verse: result.verse,
+          verseEnd: result.verse_end ?? null,
         },
         text: result.text,
         confidence: result.confidence,

@@ -205,4 +205,78 @@ describe("suggestionStore", () => {
     store.dismiss("card-20");
     expect(useSuggestionStore.getState().cards.some((card) => card.id === "card-20")).toBe(false);
   });
+
+  it("merges a single verse into a range card that already covers it (SS-081)", () => {
+    const store = useSuggestionStore.getState();
+
+    store.addCard({
+      id: "range",
+      reference: { book: "Luke", chapter: 6, verse: 13, verseEnd: 24 },
+      text: "And when it was day, he called unto him his disciples",
+      confidence: 0.95,
+      pipelineStage: 0,
+      status: "pending",
+      version: "KJV",
+      themes: [],
+    });
+
+    // The preacher reads verse 17 out of the range he just announced.
+    store.addCard({
+      id: "inside",
+      reference: { book: "Luke", chapter: 6, verse: 17, verseEnd: null },
+      text: "And he came down with them, and stood in the plain",
+      confidence: 0.95,
+      pipelineStage: 0,
+      status: "pending",
+      version: "KJV",
+      themes: [],
+    });
+
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards).toHaveLength(1);
+    expect(cards[0].id).toBe("range");
+    expect(cards[0].reference.verseEnd).toBe(24);
+  });
+
+  it("keeps a verse outside the range, and a wider range, as their own cards (SS-081)", () => {
+    const store = useSuggestionStore.getState();
+    const base = {
+      text: "…",
+      confidence: 0.95,
+      pipelineStage: 0 as const,
+      status: "pending" as const,
+      version: "KJV",
+      themes: [],
+    };
+
+    store.addCard({ ...base, id: "range", reference: { book: "Luke", chapter: 6, verse: 13, verseEnd: 24 } });
+    // Just past the end of the range.
+    store.addCard({ ...base, id: "outside", reference: { book: "Luke", chapter: 6, verse: 25, verseEnd: null } });
+    // Same chapter, different version.
+    store.addCard({ ...base, id: "other-version", version: "NKJV", reference: { book: "Luke", chapter: 6, verse: 17, verseEnd: null } });
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards).toHaveLength(3);
+    expect(cards.map((c) => c.id).sort()).toEqual(["other-version", "outside", "range"]);
+  });
+
+  it("widens a range card when the same passage is re-announced longer (SS-081)", () => {
+    const store = useSuggestionStore.getState();
+    const base = {
+      text: "…",
+      confidence: 0.95,
+      pipelineStage: 0 as const,
+      status: "pending" as const,
+      version: "KJV",
+      themes: [],
+    };
+
+    store.addCard({ ...base, id: "range", reference: { book: "Luke", chapter: 6, verse: 13, verseEnd: 24 } });
+    // Same starting verse, so this is the same card rather than a second one —
+    // the operator wants one Luke 6:13 card, reading as far as it now goes.
+    store.addCard({ ...base, id: "wider", reference: { book: "Luke", chapter: 6, verse: 13, verseEnd: 30 } });
+
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards).toHaveLength(1);
+    expect(cards[0].reference.verseEnd).toBe(30);
+  });
 });
