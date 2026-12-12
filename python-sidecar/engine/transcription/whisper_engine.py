@@ -81,6 +81,16 @@ def _accelerated() -> bool:
         return False
 
 
+def accelerated() -> bool:
+    """Whether a GPU backend (Metal or CUDA) will carry the inference.
+
+    SS-082: public because the interim-pass default depends on it — see
+    streaming.default_partial_mode(). Probes rather than guesses, so it costs
+    a CUDA-library check on Windows/Linux; call it at startup, not at import.
+    """
+    return _accelerated()
+
+
 def _code_default_model() -> str:
     """The default model. One model everywhere: see CPU_DEFAULT_MODEL for the
     measurements behind not varying it by device."""

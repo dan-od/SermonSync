@@ -144,6 +144,10 @@ export function dispatchSidecarEvent(event: SidecarWsEvent) {
       useSuggestionStore.getState().ingestSuggestions(event, transcription.themes);
       break;
     }
+    case "suggestion_retracted": {
+      useSuggestionStore.getState().retractProvisional(event);
+      break;
+    }
     case "context_update": {
       transcription.setThemes(event);
       break;

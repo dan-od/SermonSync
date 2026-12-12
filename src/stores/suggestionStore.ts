@@ -13,6 +13,7 @@ interface SuggestionStore {
   cards: SuggestionCard[];
   setCards: (cards: SuggestionCard[]) => void;
   retextCard: (id: string, text: string, version: string) => void;
+  retractProvisional: (passage: { book: string; chapter: number; verse: number }) => void;
   addCard: (card: SuggestionCard) => void;
   addCards: (cards: SuggestionCard[]) => void;
   ingestSuggestions: (event: SidecarSuggestionsEvent, themes?: string[]) => void;
@@ -97,7 +98,7 @@ function mergeCards(existing: SuggestionCard[], incoming: SuggestionCard[]) {
     }
 
     const current = deck[index];
-    const merged =
+    const winner =
       next.confidence >= current.confidence
         ? {
             ...current,
@@ -107,6 +108,13 @@ function mergeCards(existing: SuggestionCard[], incoming: SuggestionCard[]) {
             createdAt: current.createdAt ?? next.createdAt,
           }
         : current;
+    // SS-082: provisional only while every sighting of this passage was. The
+    // flag has to clear whichever card won the confidence comparison above,
+    // or a passage a final confirmed could still be retracted later.
+    const merged = {
+      ...winner,
+      provisional: Boolean(current.provisional && next.provisional),
+    };
 
     // SS-080: a card already in the deck comes back to the top rather than
     // being updated where it sits. Preachers return to a passage minutes
@@ -155,6 +163,7 @@ export const useSuggestionStore = create<SuggestionStore>((set) => ({
         themes,
         createdAt: now,
         pinned: false,
+        provisional: result.provisional ?? false,
       }));
       return { cards: mergeCards(s.cards, incoming) };
     }),
@@ -194,6 +203,30 @@ export const useSuggestionStore = create<SuggestionStore>((set) => ({
   retextCard: (id, text, version) =>
     set((s) => ({
       cards: s.cards.map((card) => (card.id === id ? { ...card, text, version } : card)),
+    })),
+
+  /**
+   * SS-082: drop a provisional card no final confirmed.
+   *
+   * Matched by passage, not by id: the sidecar never sees the deck's ids, and
+   * not by version either, since the operator may have switched translation
+   * since the card arrived. A card that is pinned, sent or edited stays — once
+   * the operator has acted on a suggestion, removing it from under them is
+   * worse than leaving a reference they can dismiss themselves.
+   */
+  retractProvisional: ({ book, chapter, verse }) =>
+    set((s) => ({
+      cards: s.cards.filter(
+        (card) =>
+          !(
+            card.provisional === true
+            && card.status === "pending"
+            && !card.pinned
+            && card.reference.book === book
+            && card.reference.chapter === chapter
+            && card.reference.verse === verse
+          ),
+      ),
     })),
 
   clear: () => set({ cards: [] }),

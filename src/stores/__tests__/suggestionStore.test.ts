@@ -280,3 +280,99 @@ describe("suggestionStore", () => {
     expect(cards[0].reference.verseEnd).toBe(30);
   });
 });
+
+describe("provisional suggestions (SS-082)", () => {
+  const result = (
+    verse: number,
+    provisional: boolean,
+    extra: Partial<{ verse_end: number; confidence: number }> = {},
+  ) => ({
+    reference: `John 3:${verse}`,
+    book: "John",
+    chapter: 3,
+    verse,
+    text: `verse ${verse}`,
+    version: "KJV",
+    confidence: extra.confidence ?? 0.95,
+    confidence_pct: 95,
+    stage: 0,
+    source_stages: [0],
+    provisional,
+    ...(extra.verse_end ? { verse_end: extra.verse_end } : {}),
+  });
+
+  const ingest = (...results: ReturnType<typeof result>[]) =>
+    useSuggestionStore.getState().ingestSuggestions({
+      type: "suggestions",
+      sentence: "test",
+      results,
+    });
+
+  beforeEach(() => {
+    useSuggestionStore.getState().clear();
+  });
+
+  it("marks a card raised from interim text", () => {
+    ingest(result(16, true));
+    expect(useSuggestionStore.getState().cards[0].provisional).toBe(true);
+  });
+
+  it("takes back a provisional card no final confirmed", () => {
+    ingest(result(16, true));
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 16 });
+    expect(useSuggestionStore.getState().cards).toHaveLength(0);
+  });
+
+  it("clears the mark when a final raises the same passage", () => {
+    ingest(result(16, true));
+    ingest(result(16, false));
+
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards).toHaveLength(1);
+    expect(cards[0].provisional).toBe(false);
+
+    // A retraction that arrives late must not take a confirmed card away.
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 16 });
+    expect(useSuggestionStore.getState().cards).toHaveLength(1);
+  });
+
+  it("clears the mark even when the confirming card loses the confidence test", () => {
+    // The merge keeps whichever sighting scored higher, so the flag has to be
+    // settled separately — otherwise a confirmed card stays retractable.
+    ingest(result(16, true));
+    ingest(result(16, false, { confidence: 0.85 }));
+    expect(useSuggestionStore.getState().cards[0].provisional).toBe(false);
+  });
+
+  it("leaves a card the operator has already acted on", () => {
+    ingest(result(16, true));
+    const [card] = useSuggestionStore.getState().cards;
+    useSuggestionStore.getState().updateStatus(card.id, "sent");
+
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 16 });
+    expect(useSuggestionStore.getState().cards).toHaveLength(1);
+  });
+
+  it("leaves a pinned card alone", () => {
+    ingest(result(16, true));
+    const [card] = useSuggestionStore.getState().cards;
+    useSuggestionStore.getState().togglePin(card.id);
+
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 16 });
+    expect(useSuggestionStore.getState().cards).toHaveLength(1);
+  });
+
+  it("leaves a card that never was provisional", () => {
+    ingest(result(16, false));
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 16 });
+    expect(useSuggestionStore.getState().cards).toHaveLength(1);
+  });
+
+  it("only takes back the passage named", () => {
+    ingest(result(16, true), result(17, true));
+    useSuggestionStore.getState().retractProvisional({ book: "John", chapter: 3, verse: 17 });
+
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards.map((c) => c.reference.verse)).toEqual([16]);
+  });
+});

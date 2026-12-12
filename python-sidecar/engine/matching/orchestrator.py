@@ -78,9 +78,16 @@ class PipelineOrchestrator:
         semantic=None,
         spoken=None,
         spoken_only: bool = True,
+        interim_stage0: bool = False,
     ) -> None:
         self.thresholds = thresholds or PipelineThresholds()
         self.spoken_only = spoken_only
+        # SS-082: Stage 0 on interim text as well as finals. Off until the
+        # harness says it clears the gates — a card raised from a draft is a
+        # wrong-verse card if the draft was wrong.
+        self.interim_stage0 = interim_stage0
+        self._interim = None
+        self._interim_retractions: list[dict] = []
         self._spoken = spoken
         self._trie = trie
         self._keyword = keyword
@@ -109,9 +116,19 @@ class PipelineOrchestrator:
             self._spoken = get_matcher()
         return self._spoken
 
+    def _interim_m(self):
+        """SS-082: the interim gate, hydrating through Stage 0's own matcher so
+        card text, version and confidence come from one place."""
+        if self._interim is None:
+            from .interim_stage0 import InterimStage0
+            self._interim = InterimStage0(self._spoken_m()._hydrate)
+        return self._interim
+
     def reset_spoken(self) -> None:
         """Forget Stage 0's rolling window, carry-over and dedupe (a new stream)."""
         self._spoken_m().reset()
+        if self._interim is not None:
+            self._interim.reset()
 
     def _trie_m(self):
         if self._trie is None:
@@ -252,6 +269,11 @@ class PipelineOrchestrator:
                 "confidence_pct": r["confidence_pct"],
                 "stage": r["stage"],
                 "source_stages": r["source_stages"],
+                # SS-082: raised from interim text and not yet confirmed by a
+                # final. Always sent, never omitted: the deck merges an
+                # incoming card over the one it already holds, so a final's
+                # card has to carry `False` to clear an earlier `True`.
+                "provisional": bool(r.get("provisional")),
             }
             for r in results
         ]
@@ -294,10 +316,59 @@ class PipelineOrchestrator:
             logger.exception("stage 0 (spoken references) failed on fragment")
             return []
         self._fragments_fed.append(_normalize_for_coverage(fragment))
+        # SS-082: every final ages the provisional cards, including the many
+        # that name no verse at all — an interim reading that no final repeats
+        # is exactly the case this has to catch.
+        if self.interim_stage0 and self._interim is not None:
+            try:
+                self._interim_retractions.extend(self._interim.settle(spoken))
+            except Exception:
+                logger.exception("interim stage 0 failed to settle")
         return spoken
 
+    def has_interim_retractions(self) -> bool:
+        """SS-082: whether a provisional card is waiting to be taken back."""
+        return bool(self._interim_retractions)
+
+    async def emit_interim_results(self, text: str) -> dict | None:
+        """SS-082: Stage 0 over one interim hypothesis.
+
+        Called from the interim pass itself, so it only ever runs when interims
+        run at all — on a machine where they are off (CPU-only, by default
+        since SS-082) this stage does not exist.
+        """
+        if not self.interim_stage0 or not text:
+            return None
+        try:
+            cards = self._interim_m().feed(text)
+        except Exception:
+            logger.exception("interim stage 0 failed")
+            return None
+        if not cards:
+            return None
+        payload = {
+            "type": "suggestions",
+            "sentence": text,
+            "results": self._payload_results(self._finalize(cards, [0])),
+        }
+        if not payload["results"]:
+            return None
+        await self._emit(payload)
+        return payload
+
     async def emit_fragment_results(self, fragment: str, spoken: list[dict]) -> dict | None:
-        """Broadcast the cards for references feed_fragment already found."""
+        """Broadcast the cards for references feed_fragment already found, and
+        take back any provisional card the finals never confirmed (SS-082)."""
+        while self._interim_retractions:
+            # Broadcast, not _emit: a retraction is not a suggestion and has no
+            # business in the session archive as one. What the archive should
+            # hold is the reading that was made, and the card the provisional
+            # one was taken back in favour of is recorded on its own.
+            await manager.broadcast_json({
+                "type": "suggestion_retracted",
+                **self._interim_retractions.pop(0),
+                "reason": "unconfirmed",
+            })
         if not spoken:
             return None
         payload = {
@@ -427,6 +498,23 @@ _orchestrator = PipelineOrchestrator()
 
 def get_orchestrator() -> PipelineOrchestrator:
     return _orchestrator
+
+
+INTERIM_STAGE0_SETTING = "matching.interim_stage0"
+
+
+def apply_persisted_interim_stage0() -> None:
+    """Restore the persisted `matching.interim_stage0` setting (default off)."""
+    from ..config.store import get_store
+
+    try:
+        saved = get_store().get_setting(INTERIM_STAGE0_SETTING, False)
+        _orchestrator.interim_stage0 = setting_as_bool(saved)
+    except Exception:
+        logger.exception(
+            "could not restore %s; keeping interim matching off", INTERIM_STAGE0_SETTING
+        )
+        _orchestrator.interim_stage0 = False
 
 
 def apply_persisted_spoken_only() -> None:
