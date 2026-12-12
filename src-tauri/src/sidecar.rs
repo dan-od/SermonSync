@@ -113,6 +113,13 @@ pub(crate) fn stop_sidecar(state: &SidecarState) {
             }
             #[cfg(not(unix))]
             {
+                // In a debug build SidecarChild is std::process::Child, whose
+                // kill() takes &mut self — unlike the release build's
+                // CommandChild::kill(self). The unix arm above never calls it,
+                // so this is the only place that needs a mutable binding, and
+                // rebinding here rather than on the `if let` keeps unix free of
+                // an unused_mut warning.
+                let mut child = child;
                 let _ = child.kill();
             }
         }
