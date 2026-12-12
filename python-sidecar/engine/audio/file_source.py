@@ -133,12 +133,49 @@ def _english_key(tracks: dict, preferred: tuple[str, ...]) -> str | None:
     return None
 
 
+def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
+    """A previously prepared source for this URL, found without the network.
+
+    SS-079: the cache below is only consulted *after* `extract_info`, because
+    the cache key is built from the metadata that call returns. So when the
+    host stops serving metadata — YouTube now answers "Sign in to confirm
+    you're not a bot" for datacentre and plain `yt-dlp` requests — a clip
+    whose audio and captions are already on disk cannot be replayed at all,
+    and every recorded baseline measured from a URL becomes unreproducible.
+    Scanning the cache's own `meta.json` files recovers the entry by URL
+    without asking the extractor anything. Used only as a fallback, so the
+    normal path still refreshes metadata.
+    """
+    if not cache_dir.is_dir():
+        return None
+    for meta_path in sorted(cache_dir.glob("*/meta.json")):
+        try:
+            cached = PreparedSource(**json.loads(meta_path.read_text()))
+        except (OSError, ValueError, TypeError):
+            continue
+        if cached.url != url and cached.source != url:
+            continue
+        if Path(cached.audio_path).is_file():
+            return cached
+    return None
+
+
 def _prepare_url(url: str, cache_dir: Path) -> PreparedSource:
     import yt_dlp
 
     base_opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
-    with yt_dlp.YoutubeDL({**base_opts, "skip_download": True}) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL({**base_opts, "skip_download": True}) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        cached = _cached_by_url(url, Path(cache_dir))
+        if cached is None:
+            raise
+        logger.warning(
+            "could not reach %s (%s); replaying the cached copy at %s",
+            url, exc, cached.audio_path,
+        )
+        return cached
     source_id = slugify(f"{info.get('extractor_key', 'url')}-{info['id']}")
     target = cache_dir / source_id
     target.mkdir(parents=True, exist_ok=True)

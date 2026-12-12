@@ -114,6 +114,13 @@ def test_missing_cuda_dlls_on_windows_runs_on_cpu(monkeypatch, caplog, whisper_e
 
 
 def test_cuda_load_failure_retries_on_cpu(monkeypatch, whisper_engine):
+    """SS-079: pin the backend. This asserts the faster-whisper CUDA→CPU
+    retry, which `get_engine` only reaches when mlx-whisper is not chosen
+    first. It used to pass on a Mac by accident, because mlx-whisper was in
+    neither `requirements.txt` nor the venv; once it was installed the engine
+    came back on Metal and the assertion read as a device regression. The
+    sibling Windows test is pinned already, via `sys.platform`."""
+    monkeypatch.setattr(whisper_engine, "_is_apple_silicon", lambda: False)
     _fake_faster_whisper(monkeypatch, fail_devices=("cuda",))
     _as_production(monkeypatch)
     monkeypatch.setattr(

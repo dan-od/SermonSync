@@ -432,6 +432,12 @@ class MLXWhisperEngine:
                     "no_speech_prob": round(seg.get("no_speech_prob", 0.0), 4),
                     "avg_logprob": round(seg.get("avg_logprob", -1.0), 4),
                     "compression_ratio": round(seg.get("compression_ratio", 0.0), 3),
+                    # SS-079: mlx-whisper reports the temperature it settled
+                    # on, same as faster-whisper. SS-078 only mapped it on the
+                    # faster-whisper side, so `temps_used` in the latency
+                    # report came back null for every Metal run — the retry
+                    # column silently stopped measuring anything.
+                    "temperature": seg.get("temperature"),
                     "language": language or result.get("language", "en"),
                 }
             )

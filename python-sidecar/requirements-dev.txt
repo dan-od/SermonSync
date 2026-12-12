@@ -3,6 +3,10 @@
 pytest
 ruff
 # Live-feed eval harness (SS-072): YouTube download, WER scoring, sources.yaml
+# Keep yt-dlp unpinned and refresh it before a measurement run: YouTube breaks
+# older clients, and a stale one fails with a bot check that looks like a
+# network error. SS-079: some sources stay gated even on the newest client, so
+# the eval cache can replay a clip whose metadata no longer resolves.
 yt-dlp
 jiwer
 whisper-normalizer

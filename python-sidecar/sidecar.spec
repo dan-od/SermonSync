@@ -15,8 +15,16 @@ binaries = []
 hiddenimports = []
 
 # Collect packages that PyInstaller can't fully trace statically.
+# SS-079: mlx_whisper is imported lazily, inside the engine methods, so
+# PyInstaller's static analysis never sees it and a frozen macOS sidecar
+# shipped without the Metal backend — falling back to faster-whisper on CPU,
+# which is the exact regression SS-079 exists to fix. collect_all is wrapped
+# below, so Windows and Linux builds (where the requirements marker resolves
+# mlx-whisper away) skip it without error. torch stays excluded: it ships
+# inside mlx-whisper's dependencies but is only used by its HF checkpoint
+# converter, never on the transcription path.
 for pkg in ("faster_whisper", "ctranslate2", "chromadb", "uvicorn", "fastapi",
-            "sounddevice", "onnxruntime"):
+            "sounddevice", "onnxruntime", "mlx", "mlx_whisper"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
