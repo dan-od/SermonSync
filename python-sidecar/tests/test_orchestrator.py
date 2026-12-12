@@ -210,3 +210,55 @@ def test_ss080_a_sentence_with_new_text_is_still_matched():
         orch.match_and_emit("now turn with me please to Romans 8 28", timestamp=2002.0)
     )
     assert [r["reference"] for r in result["results"]] == ["Romans 8:28"]
+
+
+def test_payload_carries_verse_end_for_a_range():
+    """A spoken range reaches the UI as a range.
+
+    _payload_results is a whitelist, and verse_end was missing from it: the
+    spoken matcher produced it and the broadcast dropped it, so SS-081's range
+    title, "+N more" hint, span highlight and fold-into-range all had nothing
+    to read. A card for "Ephesians 2:5-6" arrived as a plain Ephesians 2:5.
+    """
+    from engine.matching.orchestrator import PipelineOrchestrator
+
+    payload = PipelineOrchestrator._payload_results([
+        {
+            "reference": "Ephesians 2:5-6",
+            "book": "Ephesians",
+            "chapter": 2,
+            "verse": 5,
+            "verse_end": 6,
+            "text": "even when we were dead in trespasses",
+            "version": "ENGLISHNKJ",
+            "confidence": 0.95,
+            "confidence_pct": 95.0,
+            "stage": 0,
+            "source_stages": [0],
+        }
+    ])
+
+    assert payload[0]["verse_end"] == 6
+
+
+def test_payload_verse_end_is_none_for_a_single_verse():
+    """A single verse says so explicitly rather than omitting the field."""
+    from engine.matching.orchestrator import PipelineOrchestrator
+
+    payload = PipelineOrchestrator._payload_results([
+        {
+            "reference": "Jeremiah 8:20",
+            "book": "Jeremiah",
+            "chapter": 8,
+            "verse": 20,
+            "text": "The harvest is past",
+            "version": "ENGLISHNKJ",
+            "confidence": 0.95,
+            "confidence_pct": 95.0,
+            "stage": 0,
+            "source_stages": [0],
+        }
+    ])
+
+    assert "verse_end" in payload[0]
+    assert payload[0]["verse_end"] is None
