@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import deque
 from dataclasses import dataclass
 
 from ws_hub import manager
@@ -87,6 +88,10 @@ class PipelineOrchestrator:
         self._semantic = semantic
         self._async_match_lock = None
         self._semantic_disabled = False
+        # SS-080: fragments already put through Stage 0 by
+        # match_fragment_and_emit, so the sentence built from them is not
+        # matched a second time. See _covered_by_fragments.
+        self._fragments_fed: deque[str] = deque(maxlen=64)
 
     def set_version(self, version: str) -> str:
         """Switch all matcher stages to a new imported Bible version."""
@@ -264,6 +269,7 @@ class PipelineOrchestrator:
         except Exception:
             logger.exception("stage 0 (spoken references) failed on fragment")
             return None
+        self._fragments_fed.append(_normalize_for_coverage(fragment))
         if not spoken:
             return None
         payload = {
@@ -287,9 +293,25 @@ class PipelineOrchestrator:
         # that names a verse already suggested yields nothing new, and it is
         # not handed to the guessing stages either.
         try:
-            spoken = self._spoken_m().feed(
-                sentence, timestamp if timestamp is not None else time.time()
-            )
+            # SS-080: Stage 0 only sees the part of this sentence it has not
+            # already matched as a fragment. Re-feeding matched text produces
+            # the same references again — and does, because the tracker sees a
+            # fresh span at a later time and its duplicate check only looks
+            # back one window. In SS-079 run E a 38 s sentence still beginning
+            # "verse 2 same scripture for sarah conceived" was flushed 32 s
+            # after that fragment had already raised Genesis 21:2, and raised
+            # it a second time. The captions hold no second mention there: the
+            # duplicate was ours. Matching the remainder rather than skipping
+            # the whole sentence keeps a reference that only the sentence
+            # carries, which is what happens when the buffer predates fragment
+            # matching or a final is re-transcribed differently.
+            unseen = self._uncovered_by_fragments(sentence)
+            if not unseen:
+                spoken = []
+            else:
+                spoken = self._spoken_m().feed(
+                    unseen, timestamp if timestamp is not None else time.time()
+                )
             names_verse = bool(spoken) or self._spoken_m().mentions_reference(sentence, context)
         except Exception:
             logger.exception("stage 0 (spoken references) failed")
@@ -332,12 +354,35 @@ class PipelineOrchestrator:
             await self._emit(payload)
         return payload
 
+    def _uncovered_by_fragments(self, sentence: str) -> str:
+        """The part of `sentence` Stage 0 has not already seen as a fragment.
+
+        Sentences are assembled from the same finals that were matched as
+        fragments, so this is usually empty. Whatever is left goes through
+        Stage 0 on its own.
+        """
+        if not self._fragments_fed:
+            return sentence
+        remainder = _normalize_for_coverage(sentence)
+        if not remainder:
+            return sentence
+        for fragment in self._fragments_fed:
+            if fragment and fragment in remainder:
+                remainder = remainder.replace(fragment, " ")
+        return remainder.strip()
+
     async def _emit(self, payload: dict) -> None:
         await manager.broadcast_json(payload)
         # SS-044: tie generated suggestions to the active session.
         from ..session.manager import get_manager
 
         get_manager().record_event("suggestion", payload)
+
+
+def _normalize_for_coverage(text: str) -> str:
+    """Letters, digits and single spaces only — what two renderings of the
+    same speech have in common once punctuation and case are set aside."""
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
 SPOKEN_ONLY_SETTING = "matching.spoken_only"

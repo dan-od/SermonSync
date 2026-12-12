@@ -144,3 +144,69 @@ def test_match_and_emit_skips_filler_without_calling_the_pipeline():
     result = asyncio.run(orch.match_and_emit("Thank you."))
     assert result["results"] == []
     assert called == []
+
+
+def test_ss080_a_sentence_built_from_matched_fragments_raises_no_second_card():
+    """SS-080: the run E duplicate, reproduced.
+
+    SS-078 put Stage 0 on every final fragment so a card need not wait for
+    sentence assembly. The sentence built from those fragments is then matched
+    again, and the tracker's duplicate check only looks back one 15 s window —
+    so in SS-079 run E a 38 s sentence still beginning "verse 2 same scripture
+    for sarah conceived" was flushed 32 s after the fragment had already
+    produced Genesis 21:2, and raised the card a second time. The pastor said
+    it once; the captions at that point hold no reference at all.
+    """
+    import asyncio
+
+    from engine.matching.orchestrator import PipelineOrchestrator
+
+    orch = PipelineOrchestrator()
+    orch.reset_spoken()  # Stage 0's matcher is a process singleton
+    emitted: list[dict] = []
+
+    async def capture(payload):
+        emitted.append(payload)
+
+    orch._emit = capture
+
+    # As in run E: Genesis 21:1 is read first, so "verse 2" resolves by carry.
+    opening = asyncio.run(
+        orch.match_fragment_and_emit(
+            "genesis 21 verse 1 and the lord visited sarah as he had said", timestamp=974.0
+        )
+    )
+    assert [r["reference"] for r in opening["results"]] == ["Genesis 21:1"]
+
+    fragment = "verse 2 same scripture for sarah conceived and bear abraham a son"
+    first = asyncio.run(orch.match_fragment_and_emit(fragment, timestamp=1000.0))
+    assert first is not None
+    assert [r["reference"] for r in first["results"]] == ["Genesis 21:2"]
+
+    # The assembled sentence arrives 32 s later, still carrying that fragment.
+    sentence = (
+        fragment + " his old age at the set time which god had spoken listen carefully "
+        "this is already a deliverance for someone"
+    )
+    second = asyncio.run(orch.match_and_emit(sentence, timestamp=1032.0))
+    assert second["results"] == []
+    assert len(emitted) == 2, "the sentence must not raise the card a third time"
+    assert [r["reference"] for p in emitted for r in p["results"]] == [
+        "Genesis 21:1",
+        "Genesis 21:2",
+    ]
+
+
+def test_ss080_a_sentence_with_new_text_is_still_matched():
+    """The guard must not swallow a reference only the sentence contains."""
+    import asyncio
+
+    from engine.matching.orchestrator import PipelineOrchestrator
+
+    orch = PipelineOrchestrator()
+    orch.reset_spoken()  # Stage 0's matcher is a process singleton
+    asyncio.run(orch.match_fragment_and_emit("now turn with me please", timestamp=2000.0))
+    result = asyncio.run(
+        orch.match_and_emit("now turn with me please to Romans 8 28", timestamp=2002.0)
+    )
+    assert [r["reference"] for r in result["results"]] == ["Romans 8:28"]
