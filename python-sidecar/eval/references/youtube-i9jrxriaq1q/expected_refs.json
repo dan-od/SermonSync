@@ -1,0 +1,295 @@
+[
+ {
+  "t": 705.34,
+  "ref": "Isaiah 9:6-7",
+  "status": "range-missed",
+  "parser_said": "Isaiah 9:6",
+  "caption": "The coming of Jesus, Isaiah chapter nine from verse six to",
+  "note": "'chapter nine from verse six to seven' \u2014 parser took only the start"
+ },
+ {
+  "t": 722.45,
+  "ref": "2 Peter 1:3",
+  "status": "confirmed",
+  "parser_said": "2 Peter 1:3",
+  "caption": "Peter chapter one from verse three. According to as his"
+ },
+ {
+  "t": 753.62,
+  "ref": "Luke 2:6-11",
+  "status": "range-missed",
+  "parser_said": "Luke 2:6",
+  "caption": "Luke chapter two from verse six",
+  "note": "'chapter two from verse six to eleven' \u2014 parser took only the start"
+ },
+ {
+  "t": 765.83,
+  "ref": "Luke 2:7",
+  "status": "confirmed",
+  "parser_said": "Luke 2:7",
+  "caption": "be delivered. Look at verse seven, and she brought forth"
+ },
+ {
+  "t": 830.5,
+  "ref": "Ecclesiastes 3:1",
+  "status": "confirmed",
+  "parser_said": "Ecclesiastes 3:1",
+  "caption": "do? Ecclesiastes chapter three verse one, to everything there"
+ },
+ {
+  "t": 844.53,
+  "ref": "Ecclesiastes 3:11",
+  "status": "confirmed",
+  "parser_said": "Ecclesiastes 3:11",
+  "caption": "But look at verse eleven, he"
+ },
+ {
+  "t": 857.16,
+  "ref": "Ephesians 3:10-11",
+  "status": "confirmed",
+  "parser_said": "Ephesians 3:10-11",
+  "caption": "beginning to the end. Ephesians three from verse ten to eleven,"
+ },
+ {
+  "t": 923.7,
+  "ref": "Ephesians 3:11",
+  "status": "confirmed",
+  "parser_said": "Ephesians 3:11",
+  "caption": "In verse eleven, according to"
+ },
+ {
+  "t": 928.83,
+  "ref": "Ephesians 3:12",
+  "status": "confirmed",
+  "parser_said": "Ephesians 3:12",
+  "caption": "Lord. Verse twelve, in whom we"
+ },
+ {
+  "t": 949.58,
+  "ref": "2 Corinthians 8:9",
+  "status": "confirmed",
+  "parser_said": "2 Corinthians 8:9",
+  "caption": "us. Second Corinthians eight verse nine, for you know the"
+ },
+ {
+  "t": 994.13,
+  "ref": "1 Corinthians 4:7",
+  "status": "confirmed",
+  "parser_said": "1 Corinthians 4:7",
+  "caption": "Remember first Corinthians four seven speaking, for who maketh"
+ },
+ {
+  "t": 1033.1,
+  "ref": "John 1:12",
+  "status": "confirmed",
+  "parser_said": "John 1:12",
+  "caption": "any devil. John one twelve, but"
+ },
+ {
+  "t": 1151.92,
+  "ref": "John 10:10",
+  "status": "corrected",
+  "parser_said": "John 1:10",
+  "caption": "us from destruction. ten verse ten, the thief cometh to steal,",
+  "note": "stale book-chapter carry from John 1:12; quote is 'the thief cometh' = John 10:10"
+ },
+ {
+  "t": 1219.65,
+  "ref": "Luke 2:10",
+  "status": "confirmed",
+  "parser_said": "Luke 2:10",
+  "caption": "joy. Luke two verse ten and the"
+ },
+ {
+  "t": 1261.63,
+  "ref": "Nehemiah 8:10",
+  "status": "confirmed",
+  "parser_said": "Nehemiah 8:10",
+  "caption": "inside of you. Nehemiah chapter eight verse ten, tell them go"
+ },
+ {
+  "t": 1271.34,
+  "ref": "Isaiah 12:3",
+  "status": "confirmed",
+  "parser_said": "Isaiah 12:3",
+  "caption": "your strength. Isaiah chapter twelve verse three, for with"
+ },
+ {
+  "t": 1316.55,
+  "ref": "John 14:27",
+  "status": "confirmed",
+  "parser_said": "John 14:27",
+  "caption": "life. Joy, John fourteen twenty-seven, peace I live with"
+ },
+ {
+  "t": 1353.48,
+  "ref": "Isaiah 9:6",
+  "status": "confirmed",
+  "parser_said": "Isaiah 9:6",
+  "caption": "hallelujah. Isaiah chapter nine verse six for unto us a child"
+ },
+ {
+  "t": 1451.58,
+  "ref": "2 Corinthians 5:20",
+  "status": "confirmed",
+  "parser_said": "2 Corinthians 5:20",
+  "caption": "wonder in second Corinthians 520 say we are Christ"
+ },
+ {
+  "t": 1463.53,
+  "ref": "Revelation 5:10-12",
+  "status": "confirmed",
+  "parser_said": "Revelation 5:10-12",
+  "caption": "priest. Revelation five from verse ten and twelve, he has"
+ },
+ {
+  "t": 1500.93,
+  "ref": "Matthew 8:17",
+  "status": "confirmed",
+  "parser_said": "Matthew 8:17",
+  "caption": "Matthew 817 that he might be"
+ },
+ {
+  "t": 1609.87,
+  "ref": "1 Peter 2:24",
+  "status": "confirmed",
+  "parser_said": "1 Peter 2:24",
+  "caption": "someone? Sir. First Peter chapter two verse twenty-four,"
+ },
+ {
+  "t": 1658.76,
+  "ref": "Jeremiah 8:20-22",
+  "status": "confirmed",
+  "parser_said": "Jeremiah 8:20-22",
+  "caption": "wonder, Jeremiah eight 2022, he"
+ },
+ {
+  "t": 1665.97,
+  "ref": "Jeremiah 8:22",
+  "status": "confirmed",
+  "parser_said": "Jeremiah 8:22",
+  "caption": "me. And in verse twenty-two, he"
+ },
+ {
+  "t": 1707.34,
+  "ref": "Ephesians 2:5-6",
+  "status": "confirmed",
+  "parser_said": "Ephesians 2:5-6",
+  "caption": "Ephesians two five to six, look"
+ },
+ {
+  "t": 1719.32,
+  "ref": "Ephesians 2:6",
+  "status": "confirmed",
+  "parser_said": "Ephesians 2:6",
+  "caption": "together. Ephesians two six,"
+ },
+ {
+  "t": 1806.1,
+  "ref": "Ephesians 2:6",
+  "status": "confirmed",
+  "parser_said": "Ephesians 2:6",
+  "caption": "hear another amen. Ephesians two six, Christ has raised us"
+ },
+ {
+  "t": 1822.22,
+  "ref": "Ephesians 1:21",
+  "status": "confirmed",
+  "parser_said": "Ephesians 1:21",
+  "caption": "Ephesians two six, Ephesians one verse twenty one. Far above"
+ },
+ {
+  "t": 1860.79,
+  "ref": "Revelation 5:12",
+  "status": "confirmed",
+  "parser_said": "Revelation 5:12",
+  "caption": "Revelation 5 12, saying with a"
+ },
+ {
+  "t": 1949.63,
+  "ref": "Matthew 13:54",
+  "status": "confirmed",
+  "parser_said": "Matthew 13:54",
+  "caption": "wisdom. Mathew thirteen fifty four, to a point I have to say,"
+ },
+ {
+  "t": 2013.24,
+  "ref": "John 3:3-5",
+  "status": "confirmed",
+  "parser_said": "John 3:3-5",
+  "caption": "your faith. John three verse three to five, Jesus answered"
+ },
+ {
+  "t": 2030.67,
+  "ref": "John 3:5",
+  "status": "confirmed",
+  "parser_said": "John 3:5",
+  "caption": "the spirit, verse five."
+ },
+ {
+  "t": 2039.77,
+  "ref": "Luke 24:31",
+  "status": "confirmed",
+  "parser_said": "Luke 24:31",
+  "caption": "You don't blame them. Luke twenty four verse thirty one."
+ },
+ {
+  "t": 2042.14,
+  "ref": "2 Corinthians 4:4",
+  "status": "confirmed",
+  "parser_said": "2 Corinthians 4:4",
+  "caption": "Oh, and second Cor four four,"
+ },
+ {
+  "t": 2050.72,
+  "ref": "Ephesians 1:17",
+  "status": "confirmed-uncertain",
+  "parser_said": "Ephesians 1:17",
+  "caption": "Ephesians 117 is that, their",
+  "note": "'Ephesians 117' announced; the words quoted next are 1:18. Kept as announced"
+ },
+ {
+  "t": 2103.7,
+  "ref": "Job 32:8",
+  "status": "confirmed",
+  "parser_said": "Job 32:8",
+  "caption": "man. Job thirty two verse eight. And the inspiration of"
+ },
+ {
+  "t": 2138.14,
+  "ref": "John 15:4",
+  "status": "confirmed",
+  "parser_said": "John 15:4",
+  "caption": "in John fifteen four, he say"
+ },
+ {
+  "t": 2152.32,
+  "ref": "Isaiah 37:31",
+  "status": "corrected",
+  "parser_said": "Isaiah 37:3",
+  "caption": "they are not born again. Isaiah 373one he said, the remnant",
+  "note": "'373one' mis-split to 37:3; quote 'the remnant that is escaped of the house of Judah' = 37:31"
+ },
+ {
+  "t": 2173.77,
+  "ref": "Romans 8:6",
+  "status": "confirmed",
+  "parser_said": "Romans 8:6",
+  "caption": "spiritually minded. Romans eight six, for to be carnally"
+ },
+ {
+  "t": 2180.18,
+  "ref": "1 Corinthians 2:14",
+  "status": "confirmed",
+  "parser_said": "1 Corinthians 2:14",
+  "caption": "peace. First Corinthians 214,"
+ },
+ {
+  "t": 2222.55,
+  "ref": "Philippians 2:5-11",
+  "status": "range-missed",
+  "parser_said": "Philippians 2:5",
+  "caption": "Philippians two five down to",
+  "note": "'Philippians two five down to verse eleven' \u2014 one range, not two refs"
+ }
+]
