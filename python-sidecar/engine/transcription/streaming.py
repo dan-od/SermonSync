@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 
 from ws_hub import manager
@@ -37,9 +36,36 @@ def _hangover_seconds() -> float:
         return max(0.0, float(vad.get_detector().hangover_ms) / 1000.0)
     except Exception:  # a detector without a hangover, or none built yet
         return 0.0
-# Interim-pass modes: re-run the main model (default), skip interim passes, or
-# run them on a small model so they stop competing with finals for compute.
+# Interim-pass modes: re-run the main model, skip interim passes, or run them
+# on a small model so they stop competing with finals for compute.
 PARTIAL_MODES = ("main", "off", "tiny.en", "base.en")
+
+
+def default_partial_mode() -> str:
+    """The interim mode this machine should start in (SS-082).
+
+    Measured both ways. On Metal (M-series, mlx-whisper, large-v3-turbo) the
+    interim pass is 61-72% of all inference and buys nothing an operator can
+    see: switching the anchor window from "main" to "off" took the realtime
+    factor from 0.869 to 0.256 and left the spoken-reference-to-card median
+    flat at 7.6 s. A small interim model keeps the live word feed for a
+    fraction of that cost, so accelerated machines get "tiny.en".
+
+    On CPU-only there is no such headroom. On a Ryzen 9 6900HS with
+    faster-whisper cpu/int8 the realtime factor is around 1.0 and finals land
+    7-9 s after the speech they cover: interims barely run at all, and the few
+    that do are taken straight out of the finals' budget. The same window with
+    interims off caught 3 of 3 spoken references against 2 of 3 with them on.
+    So CPU-only starts "off" and the operator gets `latency_warning` telling
+    them the machine cannot keep up with the speaker.
+
+    An explicit choice in Settings still wins; see apply_persisted_partials.
+    """
+    try:
+        return "tiny.en" if whisper_engine.accelerated() else "off"
+    except Exception:  # never let a backend probe stop the sidecar starting
+        logger.exception("could not tell whether inference is accelerated")
+        return "off"
 
 # Whisper copies a prompt's style and spelling: written references and local
 # names, not instructions. Well under the 224-token prompt limit.
@@ -111,16 +137,6 @@ class StreamingTranscriber:
         matching_enabled: bool = True,
         min_flush_seconds: float = 0.4,
         silence_flush_seconds: float = 0.5,  # was 0.8 (SS-078)
-        # SS-080: the soft cut. A reference spoken early in a chunk waits for
-        # the whole chunk before it can be matched, and in SS-079 run E 54 of
-        # 75 chunks ran to the 6 s ceiling — which is most of the 6.3 s median
-        # from a reference being spoken to its card. Preachers pause between
-        # phrases constantly, and those pauses are free cut points: the audio
-        # is already segmented there, so cutting costs no word.
-        soft_cut_enabled: bool | None = None,
-        soft_cut_min_seconds: float = 2.5,
-        soft_pause_seconds: float = 0.2,
-        soft_cut_lookback_seconds: float = 1.5,
         partial_interval: float = 0.6,  # was 1.0; faster visual feedback
         partial_min_seconds: float = 0.8,
         partial_max_seconds: float = 3.0,
@@ -146,25 +162,6 @@ class StreamingTranscriber:
         # breath between words, and the 0.8 s that the SS-072 sweep found safe.
         self.min_flush_seconds = min_flush_seconds
         self.silence_flush_seconds = silence_flush_seconds
-        # SS-080: OFF by default, and deliberately so. The cut works — it
-        # fired 28 times in the anchor window and brought the chunk median
-        # from 6.04 s to 5.16 s — but its effect on card latency is still
-        # unmeasured, because the only run taken so far ran on a machine whose
-        # load climbed from 5 to 21 (782 late frames, inference at 78.5% of
-        # realtime), which makes every latency figure in it meaningless. There
-        # is also a mechanism to be wary of: a turbo pass costs about the same
-        # whatever the chunk length, so more chunks is more total inference,
-        # and interim passes already take 44.6% of it. Until a run on a quiet
-        # machine says otherwise, shipping this on would be a guess.
-        # Turn it on for measurement with SERMONSYNC_SOFT_CUT=1.
-        if soft_cut_enabled is None:
-            soft_cut_enabled = os.getenv("SERMONSYNC_SOFT_CUT", "").strip() in ("1", "true", "on")
-        self.soft_cut_enabled = soft_cut_enabled
-        self.soft_cut_min_seconds = soft_cut_min_seconds
-        self.soft_pause_seconds = soft_pause_seconds
-        self.soft_cut_lookback_seconds = soft_cut_lookback_seconds
-        # (global byte offset of the gap, speech end before it, speech resumed)
-        self._pause_marks: list[tuple[int, float, float]] = []
         # Interim hypotheses while the speaker is still going, so the UI shows
         # words as they are said instead of only at phrase boundaries.
         self.partial_interval = partial_interval
@@ -182,6 +179,11 @@ class StreamingTranscriber:
         # gives 135 passes over the same window for 9.6% of inference time
         # (against 44 passes for 47.7% before the headroom gate existed), with
         # WER 0.0431 vs 0.0372 — inside the ±0.01–0.02 run-to-run band.
+        #
+        # SS-082: the shipped default is per machine and is applied at startup
+        # by apply_persisted_partials(), not here — resolving it needs a probe
+        # of the CUDA libraries, and this constructor runs at import time,
+        # before uvicorn has bound its port. See default_partial_mode().
         self.partial_mode = "tiny.en"
         # Pin the language (default English) so short/quiet clips aren't
         # mis-detected as another language. Set None to auto-detect.
@@ -238,16 +240,6 @@ class StreamingTranscriber:
         now = time.time()
         if self._first_chunk_ts is None:
             self._first_chunk_ts = now
-        # SS-080: capture forwards speech frames only, so a gap between two
-        # feeds *is* a non-speech run as the VAD heard it. Remember where in
-        # the stream it sits, so the soft cut can land on it rather than mid
-        # word. See _soft_cut.
-        if (
-            self._last_feed_ts is not None
-            and self._buf
-            and (now - self._last_feed_ts) >= self.soft_pause_seconds
-        ):
-            self._pause_marks.append((self._fed_bytes, self._last_feed_ts, now))
         self._last_feed_ts = now
         self._buf.extend(pcm)
         self._fed_bytes += len(pcm)
@@ -289,7 +281,6 @@ class StreamingTranscriber:
         self._buf.clear()
         self._buf_offset = self._fed_bytes
         self._first_chunk_ts = None
-        self._pause_marks.clear()
         self._last_feed_ts = None
         logger.info("streaming transcriber stopped")
 
@@ -301,7 +292,6 @@ class StreamingTranscriber:
         self._buf.clear()
         self._buf_offset = self._fed_bytes
         self._first_chunk_ts = None
-        self._pause_marks.clear()
         self._last_feed_ts = None
         self._last_partial_ts = 0.0
 
@@ -325,7 +315,6 @@ class StreamingTranscriber:
             if n:
                 tap.emit("chunk_drop", reason="stale_drop", byte_start=start, byte_end=start + n)
             self._first_chunk_ts = None
-            self._pause_marks.clear()
             self._last_feed_ts = None
 
     def _ready_to_infer(self, now: float | None = None) -> bool:
@@ -339,40 +328,6 @@ class StreamingTranscriber:
             return False
         now = now if now is not None else time.time()
         return (now - self._last_feed_ts) >= self.silence_flush_seconds
-
-    def _soft_cut(self, now: float | None = None) -> tuple[int, float, float] | None:
-        """The pause to cut the buffer at, or None to keep waiting.
-
-        SS-080: once enough audio has built up, the most recent short pause in
-        the last `soft_cut_lookback_seconds` becomes the cut point, instead of
-        waiting out the ceiling. Two conditions keep this from making things
-        worse: the buffer must already hold `soft_cut_min_seconds`, so short
-        utterances are not chopped into pieces too small to transcribe well;
-        and the chunk the cut produces must itself clear `min_flush_seconds`.
-        The pause has to be recent, because cutting at a pause from five
-        seconds ago would emit stale audio and leave the live tail waiting.
-        """
-        if not self.soft_cut_enabled:
-            return None
-        if self._buffered_seconds() < self.soft_cut_min_seconds:
-            return None
-        now = now if now is not None else time.time()
-        buf_end = self._buf_offset + len(self._buf)
-        bytes_per_second = self.sample_rate * 2
-        best = None
-        for mark in self._pause_marks:
-            offset, _, resumed = mark
-            if not (self._buf_offset < offset < buf_end):
-                continue
-            if (now - resumed) > self.soft_cut_lookback_seconds:
-                continue
-            if (offset - self._buf_offset) / bytes_per_second < self.min_flush_seconds:
-                continue
-            best = mark
-        return best
-
-    def _drop_stale_pause_marks(self) -> None:
-        self._pause_marks = [m for m in self._pause_marks if m[0] > self._buf_offset]
 
     def _decode_hints(self) -> dict:
         """Keyword arguments for engine.transcribe (only when set, so engines
@@ -407,12 +362,6 @@ class StreamingTranscriber:
         buffered = nbytes / (self.sample_rate * 2)
         if reason == "ceiling":
             ready_ts = cut_ts - max(0.0, buffered - self.max_chunk_seconds)
-        elif reason == "soft" and last_feed_ts is not None:
-            # SS-080: a soft cut becomes due once the gap after `last_feed_ts`
-            # has lasted long enough to count as a pause (the buffer is
-            # already past soft_cut_min_seconds, or _soft_cut would not have
-            # offered this mark). Anything past that is the loop being busy.
-            ready_ts = last_feed_ts + self.soft_pause_seconds
         elif last_feed_ts is not None:
             ready_ts = last_feed_ts + self.silence_flush_seconds
         else:
@@ -498,9 +447,7 @@ class StreamingTranscriber:
                 # so by the time a pass returns the buffer is often already at
                 # or past the ceiling. Sleeping first spent another poll
                 # interval on a cut that was already due.
-                ready = self._ready_to_infer()
-                soft = None if ready else self._soft_cut()
-                if ready or soft is not None:
+                if self._ready_to_infer():
                     # Claim the engine before anything else can: a pending
                     # final makes the next interim stand down.
                     self._final_pending = True
@@ -508,35 +455,13 @@ class StreamingTranscriber:
                     # below are derived from how full it was at the cut.
                     cut_ts = time.time()
                     start = self._buf_offset
-                    if soft is not None:
-                        # SS-080: cut at the pause, keep the live tail. The
-                        # remaining audio starts where speech resumed, so
-                        # _first_chunk_ts moves there rather than being
-                        # cleared — otherwise the next chunk would report its
-                        # age from the moment the following frame arrived and
-                        # under-report its own latency.
-                        offset, speech_end, resumed = soft
-                        reason = "soft"
-                        cut_len = offset - self._buf_offset
-                        chunk = bytes(self._buf[:cut_len])
-                        del self._buf[:cut_len]
-                        self._buf_offset = offset
-                        last_feed_ts = speech_end
-                        # This chunk's oldest audio arrived when the buffer
-                        # began, as before; it is the *tail* that now starts
-                        # at the pause.
-                        received_ts = self._first_chunk_ts or cut_ts
-                        self._first_chunk_ts = resumed
-                    else:
-                        reason = self._cut_reason()
-                        last_feed_ts = self._last_feed_ts
-                        chunk = bytes(self._buf)
-                        self._buf.clear()
-                        self._buf_offset = self._fed_bytes
-                        received_ts = self._first_chunk_ts or cut_ts
-                        self._first_chunk_ts = None
-                        self._pause_marks.clear()
-                    self._drop_stale_pause_marks()
+                    reason = self._cut_reason()
+                    last_feed_ts = self._last_feed_ts
+                    chunk = bytes(self._buf)
+                    self._buf.clear()
+                    self._buf_offset = self._fed_bytes
+                    received_ts = self._first_chunk_ts or cut_ts
+                    self._first_chunk_ts = None
                     self._chunk_seq += 1
                     if tap.active():
                         tap.emit(
