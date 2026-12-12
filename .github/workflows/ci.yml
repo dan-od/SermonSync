@@ -1,8 +1,13 @@
 name: CI
 
+# Pull requests get the fast checks plus a Rust *type* check; nothing bundles an
+# installer. The full Tauri builds — the two jobs that made a PR take 17 minutes
+# — moved to push-on-main and release tags, where waiting is free because nobody
+# is sitting in front of them.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,9 +18,66 @@ on:
         default: false
         type: boolean
 
+# A new push to a PR cancels the run still going for the old commit. Pushes to
+# main and release tags are never cancelled: those runs are the record of what
+# that commit does, and a cancelled tag build would leave no installer.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Which parts of the tree a PR touches, so a CSS-only change does not compile
+  # Rust and a Rust-only change does not run Vitest. Anything that is not a pull
+  # request answers "everything", because on main and on tags the point is to
+  # check the commit as a whole.
+  changes:
+    name: Decide what to run
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      rust: ${{ steps.filter.outputs.rust }}
+      python: ${{ steps.filter.outputs.python }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "not a pull request — running every job"
+            printf 'frontend=true\nrust=true\npython=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh pr diff "${{ github.event.pull_request.number }}" \
+                    --repo "${{ github.repository }}" --name-only)
+          echo "changed files:"; echo "$files" | sed 's/^/  /'
+
+          frontend=false; rust=false; python=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              # The workflow itself, or anything that changes how every job
+              # installs, has to run the lot — a filter that can hide a broken
+              # build is worse than a slow one.
+              .github/workflows/*|package.json|package-lock.json)
+                frontend=true; rust=true; python=true ;;
+              src/*|public/*|index.html|*.config.ts|*.config.js|*.config.mjs|tsconfig*.json)
+                frontend=true ;;
+              # src-tauri also needs the frontend built, because tauri-build
+              # reads frontendDist while checking the crate.
+              src-tauri/*)
+                rust=true ;;
+              python-sidecar/*)
+                python=true ;;
+            esac
+          done <<< "$files"
+          echo "frontend=$frontend rust=$rust python=$python"
+          printf 'frontend=%s\nrust=%s\npython=%s\n' "$frontend" "$rust" "$python" >> "$GITHUB_OUTPUT"
+
   lint-frontend:
     name: Lint frontend (ESLint)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +85,13 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-
       - run: npm ci
       - run: npx eslint src/
 
   lint-backend:
     name: Lint backend (Ruff)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +103,8 @@ jobs:
 
   type-check:
     name: Type-check (tsc)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +117,8 @@ jobs:
 
   test-frontend:
     name: Test frontend (Vitest)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +131,8 @@ jobs:
 
   build-frontend:
     name: Build frontend (Vite)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +142,46 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+
+  # What a PR gets instead of two `tauri build`s: the Rust crate is compiled far
+  # enough to typecheck it, on Windows only, since that is the platform we ship
+  # and the only one with target-specific code. No codegen, no linking and no
+  # bundler, so it does not catch a link or packaging failure — push-on-main
+  # does that, before any tag is cut.
+  rust-check:
+    name: Check Rust (cargo check, windows)
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      # tauri-build reads tauri.conf.json while checking the crate, so the
+      # externalBin and the frontendDist directory have to exist. Building the
+      # frontend is the cheap way to satisfy it; `cargo check` never runs
+      # beforeBuildCommand, so the FFmpeg staging step is skipped entirely.
+      - run: npm ci
+      - run: npm run build
+      - name: Stage sidecar build placeholder
+        shell: pwsh
+        run: |
+          $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
+          New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
+          Set-Content -Path "src-tauri/binaries/python-sidecar-$target.exe" -Value "python-sidecar placeholder (CI check)"
+
+      - name: cargo check
+        working-directory: src-tauri
+        run: cargo check --all-targets --locked
 
   sidecar-smoke:
     name: Sidecar smoke (optional)
@@ -123,43 +232,27 @@ jobs:
             kill "$(cat sidecar.pid)" || true
           fi
 
-  build-tauri:
-    name: Build Tauri app
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows runner included per SS-003; macOS can be added later.
-        platform: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
+  # The real thing: compile, link and bundle an installer. Windows runs on every
+  # push to main, so a break is caught on the commit that caused it.
+  build-windows:
+    name: Build Tauri app (windows-latest)
+    if: github.event_name == 'push'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
           cache: npm
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-
-      - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf
 
       # The Tauri config declares a `python-sidecar` externalBin, so the build
       # requires a binary matching the runner's target triple. For CI build
@@ -167,17 +260,7 @@ jobs:
       # full Rust compile + bundle. Production releases should replace this with
       # a PyInstaller-frozen build of python-sidecar/main.py (see
       # src-tauri/binaries/README.md).
-      - name: Stage sidecar build placeholder (Unix)
-        if: matrix.platform != 'windows-latest'
-        run: |
-          TARGET="$(rustc -vV | sed -n 's/^host: //p')"
-          mkdir -p src-tauri/binaries
-          printf '#!/bin/sh\necho "python-sidecar placeholder (CI build)"\n' \
-            > "src-tauri/binaries/python-sidecar-${TARGET}"
-          chmod +x "src-tauri/binaries/python-sidecar-${TARGET}"
-
-      - name: Stage sidecar build placeholder (Windows)
-        if: matrix.platform == 'windows-latest'
+      - name: Stage sidecar build placeholder
         shell: pwsh
         run: |
           $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
@@ -189,8 +272,49 @@ jobs:
           Set-Content -Path src-tauri/resources/sidecar/CI_PLACEHOLDER.txt -Value "sidecar resources omitted in CI"
           Set-Content -Path src-tauri/resources/whisper/CI_PLACEHOLDER.txt -Value "Whisper model omitted in CI"
 
-      - name: Install Node dependencies
-        run: npm ci
+      - run: npm ci
+      - run: npm run tauri build
 
-      - name: Build Tauri app
-        run: npm run tauri build
+  # Linux only on a release tag, and only as an RPM — the one format
+  # docs/PACKAGING.md describes. This was the 17-minute job on every PR, for a
+  # platform we do not ship yet.
+  build-linux-rpm:
+    name: Build Tauri app (linux RPM, tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Stage sidecar build placeholder
+        run: |
+          TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p src-tauri/binaries
+          printf '#!/bin/sh\necho "python-sidecar placeholder (CI build)"\n' \
+            > "src-tauri/binaries/python-sidecar-${TARGET}"
+          chmod +x "src-tauri/binaries/python-sidecar-${TARGET}"
+
+      - run: npm ci
+      - name: Build RPM
+        run: npm run tauri build -- --config src-tauri/tauri.rpm.conf.json --bundles rpm
