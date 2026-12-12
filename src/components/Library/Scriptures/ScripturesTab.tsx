@@ -101,7 +101,6 @@ export function ScripturesTab({
   const selectedDisplayName = selectedBible?.name || selectedBible?.abbreviation || defaultBibleVersion;
   const activeBookPayload = selectedBook && selectedBible?.available ? bookPayload : null;
   const selectedChapterData = activeBookPayload?.chapters.find((chapter) => chapter.number === selectedChapter) ?? null;
-  const selectedVerseData = selectedChapterData?.verses.find((verse) => verse.verse === selectedVerse) ?? null;
   const resolvedSearchReference = useMemo(
     () => (searchMode === "reference" ? matchScriptureReferenceIncremental(searchQuery, books.map((entry) => entry.name)) : null),
     [searchMode, searchQuery, books],
@@ -232,7 +231,12 @@ export function ScripturesTab({
     }
 
     const bookName = activeBookPayload.book.name;
-    const verses = selectedVerseData ? [selectedVerseData] : selectedChapterData?.verses ?? [];
+    // SS-081: the whole chapter stays listed once a verse is picked. It used to
+    // collapse to the single selected verse, which left nothing to centre the
+    // selection in and nothing for the arrow keys to move through — an operator
+    // following a reading had to go back up to the chapter to see the next
+    // verse. The selection is shown by highlighting instead.
+    const verses = selectedChapterData?.verses ?? [];
     return verses.map((verse) => ({ book: bookName, chapter: selectedChapter ?? selectedChapterData?.number ?? 1, verse }));
   }, [
     activeBookPayload,
@@ -240,7 +244,6 @@ export function ScripturesTab({
     selectedChapter,
     selectedChapterData?.number,
     selectedChapterData?.verses,
-    selectedVerseData,
     textSearchQuery,
     wholeBibleResults,
   ]);

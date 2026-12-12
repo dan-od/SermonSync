@@ -163,7 +163,6 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
     set((s) => {
       const fragmentIds = new Set(pendingFragmentIds);
       pendingFragmentIds = [];
-    pendingFragmentReferences = [];
       const carriedReferences = pendingFragmentReferences;
       pendingFragmentReferences = [];
       const baseTimeline = fragmentIds.size > 0 ? s.timeline.filter((item) => !fragmentIds.has(item.id)) : s.timeline;
