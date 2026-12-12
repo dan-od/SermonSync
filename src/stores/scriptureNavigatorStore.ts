@@ -26,21 +26,13 @@ export interface ScriptureNavigationRequest {
 
 interface ScriptureNavigatorStore {
   request: ScriptureNavigationRequest | null;
-  /**
-   * The version the operator last chose by hand, used as the default for
-   * references opened afterwards. Session-scoped on purpose: it is not
-   * persisted, because next week's service is a fresh decision.
-   */
-  preferredVersion: string | null;
   openReference: (reference: { book: string; chapter: number; verse: number; verseEnd?: number | null }) => void;
-  setPreferredVersion: (version: string | null) => void;
   clearRequest: () => void;
   reset: () => void;
 }
 
 export const useScriptureNavigatorStore = create<ScriptureNavigatorStore>((set) => ({
   request: null,
-  preferredVersion: null,
 
   openReference: ({ book, chapter, verse, verseEnd = null }) =>
     set({
@@ -54,11 +46,9 @@ export const useScriptureNavigatorStore = create<ScriptureNavigatorStore>((set) 
       },
     }),
 
-  setPreferredVersion: (version) => set({ preferredVersion: version }),
-
   // Called once the panel has acted on a request, so a remount does not
   // yank the operator back to a reference they have already moved on from.
   clearRequest: () => set({ request: null }),
 
-  reset: () => set({ request: null, preferredVersion: null }),
+  reset: () => set({ request: null }),
 }));

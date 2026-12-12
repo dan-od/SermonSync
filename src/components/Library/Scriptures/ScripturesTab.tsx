@@ -51,6 +51,21 @@ export function ScripturesTab({
   // SS-081: the span a range card asked for, so every verse in it is marked
   // and not only the one that goes on air.
   const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
+  // SS-081: set when the verse on air has no counterpart in the version the
+  // operator just picked (versification differences). Shown in the Verse
+  // column; the old version stays on air.
+  const [versionNote, setVersionNote] = useState<string | null>(null);
+  // What a version switch has to put back once the new version's book loads:
+  // whether the reference was live, so it can be re-sent in the new version
+  // rather than silently only changing what is on screen.
+  const versionSwitchRef = useRef<{ wasLive: boolean } | null>(null);
+  // Held in a ref so loadBook can preview/send after a version switch without
+  // listing these in its deps: the parent re-creates them on every render, and
+  // depending on them would refetch the whole book each time.
+  const slideHandlersRef = useRef({ onPreviewSlide, onSendLive });
+  useEffect(() => {
+    slideHandlersRef.current = { onPreviewSlide, onSendLive };
+  }, [onPreviewSlide, onSendLive]);
   const navigationRequest = useScriptureNavigatorStore((state) => state.request);
   const clearNavigationRequest = useScriptureNavigatorStore((state) => state.clearRequest);
 
@@ -399,9 +414,35 @@ export function ScripturesTab({
         if (pending && pending.book === bookName) {
           pendingReferenceRef.current = null;
           const matchedChapter = payload.chapters.find((chapter) => chapter.number === pending.chapter);
-          const verseExists = pending.verse != null && matchedChapter?.verses.some((verse) => verse.verse === pending.verse);
+          const matchedVerse = pending.verse != null
+            ? matchedChapter?.verses.find((verse) => verse.verse === pending.verse)
+            : undefined;
+          const verseExists = matchedVerse != null;
           setSelectedChapter(matchedChapter?.number ?? payload.chapters[0]?.number ?? null);
           setSelectedVerse(verseExists ? pending.verse : null);
+
+          // SS-081: a version switch carries the reference across rather than
+          // only changing what is listed. The operator chose the version, so
+          // nothing asks them to confirm it — but a verse that does not exist
+          // in the new translation (versification differences) must not take
+          // the old one off air, so in that case only a note changes.
+          const versionSwitch = versionSwitchRef.current;
+          versionSwitchRef.current = null;
+          if (versionSwitch) {
+            if (verseExists && matchedChapter) {
+              setVersionNote(null);
+              const slide = toProjectorSlide(payload.book.name, matchedChapter.number, matchedVerse, payload.version || selectedVersion);
+              setSelectedReference(referenceLabel(slide));
+              slideHandlersRef.current.onPreviewSlide(slide);
+              if (versionSwitch.wasLive) {
+                slideHandlersRef.current.onSendLive(slide);
+              }
+            } else {
+              setVersionNote(
+                `${bookName} ${pending.chapter}:${pending.verse} is not in ${selectedVersion}. The previous version is still live.`,
+              );
+            }
+          }
         } else {
           pendingReferenceRef.current = null;
           setSelectedChapter(payload.chapters[0]?.number ?? null);
@@ -428,19 +469,49 @@ export function ScripturesTab({
 
     setSelectedBibleId(bible.id);
     setDefaultBibleVersion(bible.abbreviation);
-    setSelectedBook(null);
-    setSelectedChapter(null);
-    setSelectedVerse(null);
-    setBookPayload(null);
+    // The operator's choice is already remembered for references opened later:
+    // setDefaultBibleVersion above feeds `defaultBibleVersion`, which is what
+    // `selectedBible` falls back to. No second copy of that state here.
+    setVersionNote(null);
+
+    // SS-081: switching version used to throw away the operator's place, which
+    // made comparing a verse across translations a matter of navigating back to
+    // it by hand. If a reference is open, keep it: the loadBook effect already
+    // re-runs on a version change, so queueing the chapter and verse is enough
+    // for it to come back in the new version.
+    const openReference = selectedBook && selectedChapter != null && selectedVerse != null
+      ? { book: selectedBook, chapter: selectedChapter, verse: selectedVerse }
+      : null;
+
+    if (openReference) {
+      const openVerse = selectedChapterData?.verses.find((verse) => verse.verse === selectedVerse);
+      const openLabel = openVerse
+        ? referenceLabel(toProjectorSlide(openReference.book, openReference.chapter, openVerse, selectedDisplayName))
+        : null;
+      pendingReferenceRef.current = openReference;
+      versionSwitchRef.current = { wasLive: openLabel != null && openLabel === liveReference };
+    } else {
+      versionSwitchRef.current = null;
+      setSelectedBook(null);
+      setSelectedChapter(null);
+      setSelectedVerse(null);
+      setBookPayload(null);
+    }
 
     fetchBibleJson<{ books: BibleBook[] }>(`/api/bible/books?version=${encodeURIComponent(bible.abbreviation)}`)
       .then((payload) => {
         setBooks(payload.books);
-        setSelectedBook(null);
+        // Only drop the selection when there was no reference to keep —
+        // clearing it here would undo the hand-off set up above.
+        if (!openReference) {
+          setSelectedBook(null);
+        }
       })
       .catch(() => {
         setBooks([]);
         setSelectedBook(null);
+        pendingReferenceRef.current = null;
+        versionSwitchRef.current = null;
         setLoadError("Could not load Bible metadata.");
       });
   };
@@ -789,6 +860,22 @@ export function ScripturesTab({
         <ScripturePane
           title={textSearchQuery ? "Search Results" : "Verse"}
         >
+          {versionNote && (
+            <div
+              role="status"
+              style={{
+                margin: "var(--space-2)",
+                padding: "8px 10px",
+                borderRadius: "var(--radius-sm)",
+                background: "var(--bg-elevated)",
+                borderLeft: "2px solid var(--color-warning, var(--color-primary))",
+                color: "var(--fg-muted)",
+                fontSize: "var(--text-xs)",
+              }}
+            >
+              {versionNote}
+            </div>
+          )}
           {displayedVerseRows.map(({ book, chapter, verse }) => {
             const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
             const label = referenceLabel(slide);
