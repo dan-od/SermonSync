@@ -133,30 +133,68 @@ def _english_key(tracks: dict, preferred: tuple[str, ...]) -> str | None:
     return None
 
 
-def _rebase_cached_audio(cached: PreparedSource, meta_path: Path) -> PreparedSource | None:
-    """`cached` with its audio path resolved against the entry's own directory.
+def _captions_kind_from_name(name: str) -> str | None:
+    """The track kind a cached caption filename encodes, or None."""
+    for kind in ("uploaded", "auto", "file"):
+        if name.startswith(f"captions_{kind}"):
+            return kind
+    return None
 
-    `meta.json` records an absolute `audio_path`, so moving the checkout — this
-    one went from ~/Documents/Codes to ~/Codes — invalidated every entry
-    written before the move. Seven of ten were stale, including both
-    dense-reference sets, and the only symptom was the extractor error from the
-    network attempt that followed: a baseline measured from a URL looked like a
-    YouTube bot-check rather than a path that no longer exists.
 
-    The audio always sits beside its own meta.json, so the directory is the
+def _rebase_cached_entry(cached: PreparedSource, meta_path: Path) -> PreparedSource | None:
+    """`cached` with its file paths resolved against the entry's own directory.
+
+    `meta.json` records absolute paths, so moving the checkout — this one went
+    from ~/Documents/Codes to ~/Codes — invalidated every entry written before
+    the move. Seven of ten were stale, including both dense-reference sets, and
+    the only symptom was the extractor error from the network attempt that
+    followed: a baseline measured from a URL looked like a YouTube bot-check
+    rather than a path that no longer exists.
+
+    Files always sit beside their own meta.json, so the directory is the
     reliable part and the stored absolute path is not. Returns None when the
     entry really has no audio.
     """
-    if Path(cached.audio_path).is_file():
-        return cached
-    beside = meta_path.parent / Path(cached.audio_path).name
+    audio = Path(cached.audio_path)
+    if not audio.is_file():
+        beside = meta_path.parent / audio.name
+        # Written by an older version, or renamed: take whatever audio is there.
+        if not beside.is_file():
+            beside = next(iter(sorted(meta_path.parent.glob("audio.*"))), None)
+        audio = beside
+        if audio is None:
+            return None
+    rebased = replace(cached, audio_path=str(audio))
+
+    if not cached.captions_path:
+        return rebased
+    captions = Path(cached.captions_path)
+    if captions.is_file():
+        return rebased
+    beside = meta_path.parent / captions.name
     if beside.is_file():
-        return replace(cached, audio_path=str(beside))
-    # Written by an older version, or renamed: take whatever audio is there.
-    any_audio = next(iter(sorted(meta_path.parent.glob("audio.*"))), None)
-    if any_audio is not None:
-        return replace(cached, audio_path=str(any_audio))
-    return None
+        return replace(rebased, captions_path=str(beside))
+
+    # The named track is not on disk at all — the Christmas Service entry names
+    # an uploaded track that was never saved. Another track may still be there,
+    # but substituting it silently would change what a WER figure means, since
+    # agreement with an uploaded track and agreement with YouTube's own ASR are
+    # different measurements. Take it only with its own kind, read from the
+    # filename, so the scorer reports what it actually compared against.
+    other = next(iter(sorted(meta_path.parent.glob("captions_*.vtt"))), None)
+    if other is None:
+        logger.warning(
+            "cached entry %s names captions that are not on disk (%s); replaying without them",
+            meta_path.parent.name, captions.name,
+        )
+        return replace(rebased, captions_path=None, captions_kind=None, captions_lang=None)
+    kind = _captions_kind_from_name(other.name)
+    logger.warning(
+        "cached entry %s names a %s caption track that is not on disk (%s); "
+        "using the %s track instead",
+        meta_path.parent.name, cached.captions_kind, captions.name, kind,
+    )
+    return replace(rebased, captions_path=str(other), captions_kind=kind, captions_lang=None)
 
 
 def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
@@ -181,7 +219,7 @@ def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
             continue
         if cached.url != url and cached.source != url:
             continue
-        rebased = _rebase_cached_audio(cached, meta_path)
+        rebased = _rebase_cached_entry(cached, meta_path)
         if rebased is not None:
             return rebased
     return None
@@ -210,7 +248,7 @@ def _prepare_url(url: str, cache_dir: Path) -> PreparedSource:
 
     if meta_path.is_file():
         cached = PreparedSource(**json.loads(meta_path.read_text()))
-        rebased = _rebase_cached_audio(cached, meta_path)
+        rebased = _rebase_cached_entry(cached, meta_path)
         if rebased is not None:
             return rebased
 

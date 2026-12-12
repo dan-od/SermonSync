@@ -270,3 +270,60 @@ def test_cached_entry_without_audio_is_not_claimed(tmp_path):
     }))
 
     assert _cached_by_url("https://www.youtube.com/watch?v=def456", tmp_path) is None
+
+
+def test_missing_caption_track_is_not_silently_swapped(tmp_path):
+    """A substituted caption track carries its own kind, not the named one.
+
+    The Christmas Service entry names an uploaded track that was never saved;
+    only the auto track is on disk. Agreement with an uploaded track and
+    agreement with YouTube's own ASR are different measurements, so the
+    substitute has to be labelled for what it is or a WER figure silently
+    changes meaning.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-ghi789"
+    entry.mkdir()
+    (entry / "audio.webm").write_bytes(b"audio")
+    (entry / "captions_auto.en-orig.vtt").write_text("WEBVTT\n")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=ghi789",
+        "url": "https://www.youtube.com/watch?v=ghi789",
+        "audio_path": str(entry / "audio.webm"),
+        "captions_path": "/gone/captions_uploaded.en-XYZ.vtt",
+        "captions_kind": "uploaded",
+        "captions_lang": "en-XYZ",
+        "title": "Swapped captions",
+        "source_id": "youtube-ghi789",
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=ghi789", tmp_path)
+
+    assert found is not None
+    assert pathlib.Path(found.captions_path).name == "captions_auto.en-orig.vtt"
+    assert found.captions_kind == "auto", "the substitute must not inherit 'uploaded'"
+
+
+def test_entry_with_no_captions_on_disk_replays_without_them(tmp_path):
+    """Audio still replays when the named captions are gone entirely."""
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-jkl012"
+    entry.mkdir()
+    (entry / "audio.webm").write_bytes(b"audio")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=jkl012",
+        "url": "https://www.youtube.com/watch?v=jkl012",
+        "audio_path": str(entry / "audio.webm"),
+        "captions_path": "/gone/captions_auto.en-orig.vtt",
+        "captions_kind": "auto",
+        "title": "No captions",
+        "source_id": "youtube-jkl012",
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=jkl012", tmp_path)
+
+    assert found is not None
+    assert found.captions_path is None
+    assert found.captions_kind is None
