@@ -583,12 +583,15 @@ export function ScripturesTab({
   );
 
   /**
-   * SS-081: a verse row behaves exactly like a suggestion card — one click
-   * previews, two send it live.
+   * SS-081: a verse row and a suggestion card obey the same rule, whichever
+   * way the operator sets it.
    *
-   * This replaces a "Preview First / Live" toggle that defaulted to Live, so a
-   * single click put a verse on air. Two rules for the same gesture in one
-   * workspace is one too many, and the riskier of the two was the default.
+   * The "Preview First / Live" toggle used to live here alone and default to
+   * Live, so a single click in this one pane put a verse on air while the same
+   * click on a card only previewed. Two rules for one gesture is one too many.
+   * The toggle is now app-wide (`slideClickAction`) and defaults to Preview
+   * First: one click previews and two send live, unless the operator chooses
+   * Live, and then it means Live everywhere.
    */
   const selectVerse = (book: string, chapter: number, verse: BibleVerse) => {
     const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
