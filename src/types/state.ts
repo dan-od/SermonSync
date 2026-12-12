@@ -9,7 +9,7 @@
 
 export type { SessionStatus, SessionState } from "./sessionTypes";
 export type { AudioStatus, AudioInputDevice, AudioPipelineState } from "./audioTypes";
-export type { TranscriptionEventType, TranscriptionEvent, TranscriptItem, TranscriptionState } from "./transcriptionTypes";
+export type { TranscriptionEventType, TranscriptionEvent, TranscriptItem, TranscriptReferenceSpan, TranscriptionState } from "./transcriptionTypes";
 export type { ScriptureReference, PipelineStage, SuggestionStatus, SuggestionCard } from "./suggestionTypes";
 export type { OverlayMode, VerseTheme, LogoFit, LogoConfig, TransitionEffect, TransitionEasing, TransitionSetting, TransitionCategory, TransitionsConfig, ProjectorSlide, ProjectorMedia, DisplayInfo, ProjectorOutputStatus, ProjectorPlaybackState, ProjectorAudioProgress, ProjectorOutputSnapshot, ProjectorState } from "./projectorTypes";
 export type { UiTheme, BibleVersionSummary, ModelProviderId, SystemConfig } from "./systemTypes";
