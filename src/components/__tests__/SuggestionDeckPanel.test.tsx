@@ -53,6 +53,37 @@ describe("SuggestionDeckPanel", () => {
     expect(container.querySelectorAll(".ss-suggestion-scroll-pane > article")).toHaveLength(20);
   });
 
+  it("shows which translation each card is in", async () => {
+    // SS-081b: a card could read KJV while the panel was set to NIV, and the
+    // operator had no way to tell before it was on the screen.
+    const cards: SuggestionCard[] = [{
+      id: "luke-11-4",
+      reference: { book: "Luke", chapter: 11, verse: 4 },
+      text: "And forgive us our sins",
+      confidence: 0.95,
+      pipelineStage: 0,
+      status: "pending",
+      version: "NIV",
+      themes: [],
+    }];
+
+    await act(async () => root.render(
+      <SuggestionDeckPanel
+        cards={cards}
+        previewReference={null}
+        onPreview={vi.fn()}
+        onSendLive={vi.fn()}
+        onSendEditedLive={vi.fn()}
+        onTogglePin={vi.fn()}
+        onDismiss={vi.fn()}
+        onClearAll={vi.fn()}
+      />,
+    ));
+
+    const badge = container.querySelector("[data-card-version]");
+    expect(badge?.textContent).toBe("NIV");
+  });
+
   it("routes card, pin, send, and dismiss clicks to their actions", async () => {
     const card: SuggestionCard = {
       id: "john-3-16",

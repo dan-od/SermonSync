@@ -14,7 +14,7 @@ import { ResilientVideo } from "../ResilientVideo";
 import { OverlayVisual } from "../Overlays/OverlayVisual";
 import type { ActiveOverlay } from "../../types/overlays";
 import type { LogoConfig, OverlayMode, ProjectorAudioProgress, ProjectorMedia, ProjectorPlaybackState, ProjectorSlide, TransitionCategory, TransitionsConfig, VerseTheme } from "../../types/state";
-import { OVERLAY_WIDTH, OVERLAY_HEIGHT, VIEWPORT_SAFE_INSET, inferSlideCategory, referenceLabel } from "./slideUtils";
+import { OVERLAY_WIDTH, OVERLAY_HEIGHT, VIEWPORT_SAFE_INSET, inferSlideCategory, referenceLineLabel } from "./slideUtils";
 import { OneShotTransition } from "./OneShotTransition";
 import { PreparedSceneHandoff } from "./PreparedSceneHandoff";
 import { PreparedMediaHandoff } from "./PreparedMediaHandoff";
@@ -29,6 +29,8 @@ interface ProjectorViewProps {
   feedOverride: "live" | "logo" | "black" | "clear";
   overlayMode: OverlayMode;
   theme: VerseTheme;
+  /** SS-081b: append the translation to the plain reference line. */
+  showVersionOnReference?: boolean;
   isLive: boolean;
   fontSizePx: number;
   chrome?: boolean;
@@ -40,7 +42,7 @@ interface ProjectorViewProps {
   onSeek?: (time: number) => void;
 }
 
-export function ProjectorView({ title, slide, media = null, overlays = [], feedOverride, overlayMode, isLive, fontSizePx, chrome = true, transitions: transitionsOverride, logo: logoOverride, playback, audioProgress, onPlaybackChange, onSeek }: ProjectorViewProps) {
+export function ProjectorView({ title, slide, media = null, overlays = [], feedOverride, overlayMode, isLive, fontSizePx, chrome = true, transitions: transitionsOverride, logo: logoOverride, playback, audioProgress, showVersionOnReference = true, onPlaybackChange, onSeek }: ProjectorViewProps) {
   const activeOverlay = overlays.at(-1) ?? null;
   const stageRef = useRef<HTMLDivElement>(null);
   const backgroundVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -562,7 +564,7 @@ export function ProjectorView({ title, slide, media = null, overlays = [], feedO
             </div>
             {templatesInitialized && slide && showSlide && !media && !activeProjectionScene ? (
               <div data-projector-template-fallback="" style={{ position: "absolute", inset: 0, zIndex: 4, display: "grid", placeItems: "center", padding: "8%", color: "#fff", background: "#000", textAlign: "center", fontFamily: "Inter, system-ui, sans-serif" }}>
-                <div><div style={{ fontSize: 54, fontWeight: 700, lineHeight: 1.2, whiteSpace: "pre-wrap" }}>{slide.text}</div><div style={{ marginTop: 28, fontSize: 27 }}>{referenceLabel(slide)}</div></div>
+                <div><div style={{ fontSize: 54, fontWeight: 700, lineHeight: 1.2, whiteSpace: "pre-wrap" }}>{slide.text}</div><div style={{ marginTop: 28, fontSize: 27 }}>{referenceLineLabel(slide, showVersionOnReference)}</div></div>
               </div>
             ) : null}
             </OneShotTransition>

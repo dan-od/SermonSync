@@ -16,6 +16,7 @@ const EMPTY_SNAPSHOT: ProjectorOutputSnapshot = {
   transitions: DEFAULT_TRANSITIONS,
   logo: { src: null, fit: "contain" },
   playback: { playing: true, looping: true, seekTime: null, seekRevision: 0 },
+  showVersionOnReference: true,
 };
 
 function snapshotKey(snapshot: ProjectorOutputSnapshot) {
@@ -88,6 +89,7 @@ export function ProjectorOutput() {
         feedOverride={snapshot.feedOverride}
         overlayMode={snapshot.overlayMode}
         theme={snapshot.theme}
+        showVersionOnReference={snapshot.showVersionOnReference ?? true}
         isLive={snapshot.feedOverride === "live" && (snapshot.slide !== null || snapshot.media !== null || Boolean(snapshot.overlays?.length))}
         fontSizePx={48}
         chrome={false}

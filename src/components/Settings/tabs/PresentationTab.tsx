@@ -1,5 +1,7 @@
 import { IconLayout } from "../icons";
 import { ChipEditor, SectionIntro, SelectRow, SettingsCard } from "../primitives";
+import { ToggleRow } from "../rowPrimitives";
+import { useProjectorStore } from "../../../stores/projectorStore";
 import type { SettingsPanelState } from "../types";
 
 interface PresentationTabProps {
@@ -10,6 +12,11 @@ interface PresentationTabProps {
 const FALLBACK_VERSIONS = ["ENGLISHNKJ"];
 
 export function PresentationTab({ panelState, onPanelChange }: PresentationTabProps) {
+  // SS-081b: a projector display option, so it lives on the store the snapshot
+  // is built from rather than in the settings panel's own draft state.
+  const showVersionOnReference = useProjectorStore((s) => s.showVersionOnReference);
+  const setShowVersionOnReference = useProjectorStore((s) => s.setShowVersionOnReference);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-6)" }}>
       <SectionIntro
@@ -33,6 +40,15 @@ export function PresentationTab({ panelState, onPanelChange }: PresentationTabPr
           options={FALLBACK_VERSIONS.map((v) => ({ value: v, label: v }))}
           onChange={(value) => onPanelChange("manualSearchFallbackVersion", value)}
           hint="Used when typing a reference manually to display it (fallback for when AI misses)."
+        />
+      </SettingsCard>
+
+      <SettingsCard icon={<IconLayout />} title="Projected Reference Line">
+        <ToggleRow
+          label="Show the translation"
+          description={'Projects "Luke 11:4 \u00b7 NIV" instead of "Luke 11:4", so the congregation can see which translation is on the screen. Templates that already place a version of their own are unaffected.'}
+          checked={showVersionOnReference}
+          onChange={setShowVersionOnReference}
         />
       </SettingsCard>
 
