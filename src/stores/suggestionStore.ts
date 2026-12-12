@@ -12,6 +12,7 @@ import type { PipelineStage, SidecarSuggestionsEvent, SuggestionCard, Suggestion
 interface SuggestionStore {
   cards: SuggestionCard[];
   setCards: (cards: SuggestionCard[]) => void;
+  retextCard: (id: string, text: string, version: string) => void;
   addCard: (card: SuggestionCard) => void;
   addCards: (cards: SuggestionCard[]) => void;
   ingestSuggestions: (event: SidecarSuggestionsEvent, themes?: string[]) => void;
@@ -179,6 +180,20 @@ export const useSuggestionStore = create<SuggestionStore>((set) => ({
   dismiss: (id) =>
     set((s) => ({
       cards: s.cards.filter((card) => card.id !== id),
+    })),
+
+  /**
+   * SS-081b: replace a card's text with the same passage in another version.
+   *
+   * The sidecar renders every suggestion in its own active version, which is
+   * not necessarily the one the operator has chosen in the panel — a card could
+   * read KJV while the panel was set to NIV, and sending it live put KJV on the
+   * screen. The deck re-reads the passage instead of re-matching it, so the
+   * reference, confidence and stage are untouched.
+   */
+  retextCard: (id, text, version) =>
+    set((s) => ({
+      cards: s.cards.map((card) => (card.id === id ? { ...card, text, version } : card)),
     })),
 
   clear: () => set({ cards: [] }),

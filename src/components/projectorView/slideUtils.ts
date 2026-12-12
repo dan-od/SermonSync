@@ -10,6 +10,20 @@ export function referenceLabel(slide: ProjectorSlide) {
   return `${slide.reference.book} ${slide.reference.chapter}:${slide.reference.verse}`;
 }
 
+/**
+ * SS-081b: the reference as the congregation sees it — "Luke 11:4 · NIV".
+ *
+ * The translation is appended only when the display option is on and the slide
+ * actually carries a version, so a slide with no version never projects a
+ * dangling separator. Templates have their own {scripture_version} token and
+ * are left alone; this is for the plain reference line.
+ */
+export function referenceLineLabel(slide: ProjectorSlide, showVersion = true) {
+  const base = referenceLabel(slide);
+  const version = (slide.version ?? "").trim();
+  return showVersion && version ? `${base} \u00b7 ${version}` : base;
+}
+
 type LayerAnimField = "bookChapter" | "verse" | "version" | "text";
 export type LayerAnimKeys = Record<LayerAnimField, string>;
 

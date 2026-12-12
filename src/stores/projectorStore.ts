@@ -39,6 +39,7 @@ interface ProjectorStore extends ProjectorState {
   clearScreen: () => void;
   setOverlayMode: (mode: OverlayMode) => void;
   setTheme: (theme: VerseTheme) => void;
+  setShowVersionOnReference: (showVersionOnReference: boolean) => void;
   setFeedOverride: (mode: ProjectorState["feedOverride"]) => void;
   setOutputDisplay: (display: string | null) => void;
   setAvailableDisplays: (displays: DisplayInfo[]) => void;
@@ -64,6 +65,9 @@ const initialState: ProjectorState = {
   activeOverlays: [],
   overlayMode: "widescreen",
   theme: "cross",
+  // SS-081b: on by default — operators asked to be able to see at a glance
+  // which translation is on the screen.
+  showVersionOnReference: true,
   feedOverride: "live",
   outputDisplay: null,
   availableDisplays: [],
@@ -162,6 +166,7 @@ export const useProjectorStore = create<ProjectorStore>((set) => ({
   setOverlayMode: (overlayMode) => set({ overlayMode }),
 
   setTheme: (theme) => set({ theme }),
+  setShowVersionOnReference: (showVersionOnReference) => set({ showVersionOnReference }),
 
   setFeedOverride: (feedOverride) => set({ feedOverride }),
 

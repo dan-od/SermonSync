@@ -116,6 +116,13 @@ export interface ProjectorOutputSnapshot {
   transitions: TransitionsConfig;
   logo: LogoConfig;
   playback?: ProjectorPlaybackState;
+  /**
+   * SS-081b: whether the projected reference line names the translation,
+   * "Luke 11:4 · NIV". A display option like theme and logo, so it travels in
+   * the snapshot — the projector is a second webview and cannot read the
+   * operator window's stores.
+   */
+  showVersionOnReference?: boolean;
 }
 
 export interface ProjectorState {
@@ -129,6 +136,8 @@ export interface ProjectorState {
   activeOverlays: ActiveOverlay[];
   overlayMode: OverlayMode;
   theme: VerseTheme;
+  /** SS-081b: append the translation to the projected reference line. */
+  showVersionOnReference: boolean;
   feedOverride: "live" | "logo" | "black" | "clear";
   /** Display id/name retained for backwards-compatible persisted state. */
   outputDisplay: string | null;

@@ -28,6 +28,7 @@ import { useDisplayManagement } from "./app/useDisplayManagement";
 import { useHeaderProps, useStatusProps } from "./app/useShellProps";
 import { useSuggestionHandlers } from "./app/useSuggestionHandlers";
 import { useThemeAttribute } from "./app/useThemeAttribute";
+import { useCardVersionSync } from "./app/useCardVersionSync";
 import { useSessionTicker } from "./app/useSessionTicker";
 import { useShortcutHandlers } from "./app/useShortcutHandlers";
 import { updateLibrarySearchQuery } from "./app/librarySearchState";
@@ -118,6 +119,8 @@ function App() {
   useAppCloseHandler();
 
   useThemeAttribute(theme);
+  // SS-081b: re-read suggestion text in the version the operator has chosen.
+  useCardVersionSync();
 
   useEffect(() => {
     void useConfigStore.getState().hydrateProviderKeys();

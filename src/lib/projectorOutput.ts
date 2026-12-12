@@ -60,6 +60,7 @@ function makeSnapshot(): ProjectorOutputSnapshot {
     transitions: state.transitions,
     logo: state.logo,
     playback: state.livePlayback,
+    showVersionOnReference: state.showVersionOnReference,
   };
 }
 

@@ -57,6 +57,10 @@ export function ProjectorDeskPanel({
   onNext,
 }: ProjectorDeskPanelProps) {
   const overlayMode = useProjectorStore((s) => s.overlayMode);
+  // SS-081b: a display option, read here rather than threaded through props —
+  // the preview and live panes must show the reference line exactly as the
+  // projector will.
+  const showVersionOnReference = useProjectorStore((s) => s.showVersionOnReference);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef({ clientX: 0, previewWidth: 0 });
   const [autoSendEnabled, setAutoSendEnabled] = useState(true);
@@ -313,7 +317,7 @@ export function ProjectorDeskPanel({
             padding: "8px",
           }}
         >
-          <ProjectorView title="PREVIEW" slide={previewSlide} media={previewMedia} feedOverride="live" overlayMode={overlayMode} theme={theme} isLive={false} fontSizePx={PROJECTION_FONT_SIZE_PX} />
+          <ProjectorView title="PREVIEW" slide={previewSlide} media={previewMedia} feedOverride="live" overlayMode={overlayMode} theme={theme} showVersionOnReference={showVersionOnReference} isLive={false} fontSizePx={PROJECTION_FONT_SIZE_PX} />
         </div>
 
         <div
@@ -350,7 +354,7 @@ export function ProjectorDeskPanel({
             padding: "8px",
           }}
         >
-          <ProjectorView title="LIVE" slide={liveSlide} media={liveMedia} overlays={activeOverlays} feedOverride={feedOverride} overlayMode={overlayMode} theme={theme} isLive={liveSlide !== null || liveMedia !== null || activeOverlays.length > 0} fontSizePx={PROJECTION_FONT_SIZE_PX} playback={livePlayback} onPlaybackChange={setLivePlayback} onSeek={seekLivePlayback} />
+          <ProjectorView title="LIVE" slide={liveSlide} media={liveMedia} overlays={activeOverlays} feedOverride={feedOverride} overlayMode={overlayMode} theme={theme} showVersionOnReference={showVersionOnReference} isLive={liveSlide !== null || liveMedia !== null || activeOverlays.length > 0} fontSizePx={PROJECTION_FONT_SIZE_PX} playback={livePlayback} onPlaybackChange={setLivePlayback} onSeek={seekLivePlayback} />
         </div>
       </div>
     </div>

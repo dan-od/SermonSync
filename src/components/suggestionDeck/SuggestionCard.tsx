@@ -51,6 +51,27 @@ export function SuggestionCardView({
     >
       <div style={{ marginBottom: "6px", minWidth: 0, color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif", overflowWrap: "break-word" }}>
         {title}
+        {card.version ? (
+          <span
+            data-card-version=""
+            title={`Shown in ${card.version}`}
+            style={{
+              marginLeft: "6px",
+              padding: "1px 5px",
+              borderRadius: "var(--radius-sm)",
+              background: "var(--bg-elevated)",
+              color: "var(--fg-muted)",
+              fontFamily: "var(--font-mono)",
+              fontSize: "9px",
+              fontWeight: 700,
+              letterSpacing: "0.04em",
+              verticalAlign: "middle",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {card.version}
+          </span>
+        ) : null}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "6px", marginBottom: "6px", minWidth: 0 }}>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px", minWidth: 0 }}>
@@ -214,7 +235,30 @@ export function ExitingSuggestionCard({
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", marginBottom: "6px" }}>
-        <div style={{ color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif" }}>{title}</div>
+        <div style={{ color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif" }}>
+          {title}
+          {card.version ? (
+          <span
+            data-card-version=""
+            title={`Shown in ${card.version}`}
+            style={{
+              marginLeft: "6px",
+              padding: "1px 5px",
+              borderRadius: "var(--radius-sm)",
+              background: "var(--bg-elevated)",
+              color: "var(--fg-muted)",
+              fontFamily: "var(--font-mono)",
+              fontSize: "9px",
+              fontWeight: 700,
+              letterSpacing: "0.04em",
+              verticalAlign: "middle",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {card.version}
+          </span>
+        ) : null}
+        </div>
         <span style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)", fontSize: "9px", whiteSpace: "nowrap" }}>
           Confidence: <span style={{ color: confidenceColor, fontWeight: 700 }}>{confidencePercent}%</span>
         </span>
