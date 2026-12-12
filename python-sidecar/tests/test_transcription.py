@@ -446,7 +446,7 @@ def _loaded(transcriber: streaming.StreamingTranscriber, seconds: float) -> None
 
 
 def test_soft_cut_waits_until_enough_audio_has_built_up():
-    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
     now = 1000.0
     _loaded(t, 1.0)
     # A perfectly good pause, but only a second of audio behind it: cutting
@@ -456,7 +456,7 @@ def test_soft_cut_waits_until_enough_audio_has_built_up():
 
 
 def test_soft_cut_takes_the_most_recent_usable_pause():
-    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
     now = 1000.0
     _loaded(t, 4.0)
     early = (int(1.0 * 16000 * 2), now - 3.1, now - 3.0)
@@ -467,7 +467,7 @@ def test_soft_cut_takes_the_most_recent_usable_pause():
 
 
 def test_soft_cut_ignores_a_pause_that_is_no_longer_recent():
-    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
     now = 1000.0
     _loaded(t, 4.0)
     # Cutting at a pause from four seconds ago would emit stale audio and
@@ -477,7 +477,7 @@ def test_soft_cut_ignores_a_pause_that_is_no_longer_recent():
 
 
 def test_soft_cut_will_not_produce_a_chunk_below_the_flush_floor():
-    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
     now = 1000.0
     _loaded(t, 3.0)
     # The pause sits 0.1 s into the buffer, under min_flush_seconds (0.4).
@@ -512,7 +512,7 @@ def test_a_soft_cut_keeps_the_live_tail():
     Dropping the tail, which an ordinary cut does because the buffer is empty
     by then, would lose the words the speaker had already resumed saying.
     """
-    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
     now = 1000.0
     _loaded(t, 4.0)
     mark = (int(3.0 * 16000 * 2), now - 1.1, now - 1.0)
@@ -539,3 +539,17 @@ def test_cut_timing_reports_a_soft_cut_as_its_own_reason():
     assert timing["buffered"] == 3.0
     assert timing["waited_ms"] == pytest.approx(50.0, abs=1.0)
     assert timing["speech_end_ago_ms"] > 0
+
+
+def test_soft_cut_is_off_unless_asked_for():
+    """SS-080: the cut ships off, because its effect is still unmeasured.
+
+    The only run taken so far was on a machine whose load climbed from 5 to
+    21, so its latency figures say nothing about the cut either way.
+    """
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    assert t.soft_cut_enabled is False
+    now = 1000.0
+    _loaded(t, 4.0)
+    t._pause_marks = [(int(3.0 * 16000 * 2), now - 1.1, now - 1.0)]
+    assert t._soft_cut(now) is None

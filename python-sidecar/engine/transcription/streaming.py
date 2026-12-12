@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 
 from ws_hub import manager
@@ -116,6 +117,7 @@ class StreamingTranscriber:
         # from a reference being spoken to its card. Preachers pause between
         # phrases constantly, and those pauses are free cut points: the audio
         # is already segmented there, so cutting costs no word.
+        soft_cut_enabled: bool | None = None,
         soft_cut_min_seconds: float = 2.5,
         soft_pause_seconds: float = 0.2,
         soft_cut_lookback_seconds: float = 1.5,
@@ -144,6 +146,20 @@ class StreamingTranscriber:
         # breath between words, and the 0.8 s that the SS-072 sweep found safe.
         self.min_flush_seconds = min_flush_seconds
         self.silence_flush_seconds = silence_flush_seconds
+        # SS-080: OFF by default, and deliberately so. The cut works — it
+        # fired 28 times in the anchor window and brought the chunk median
+        # from 6.04 s to 5.16 s — but its effect on card latency is still
+        # unmeasured, because the only run taken so far ran on a machine whose
+        # load climbed from 5 to 21 (782 late frames, inference at 78.5% of
+        # realtime), which makes every latency figure in it meaningless. There
+        # is also a mechanism to be wary of: a turbo pass costs about the same
+        # whatever the chunk length, so more chunks is more total inference,
+        # and interim passes already take 44.6% of it. Until a run on a quiet
+        # machine says otherwise, shipping this on would be a guess.
+        # Turn it on for measurement with SERMONSYNC_SOFT_CUT=1.
+        if soft_cut_enabled is None:
+            soft_cut_enabled = os.getenv("SERMONSYNC_SOFT_CUT", "").strip() in ("1", "true", "on")
+        self.soft_cut_enabled = soft_cut_enabled
         self.soft_cut_min_seconds = soft_cut_min_seconds
         self.soft_pause_seconds = soft_pause_seconds
         self.soft_cut_lookback_seconds = soft_cut_lookback_seconds
@@ -336,6 +352,8 @@ class StreamingTranscriber:
         The pause has to be recent, because cutting at a pause from five
         seconds ago would emit stale audio and leave the live tail waiting.
         """
+        if not self.soft_cut_enabled:
+            return None
         if self._buffered_seconds() < self.soft_cut_min_seconds:
             return None
         now = now if now is not None else time.time()
