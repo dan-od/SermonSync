@@ -9,6 +9,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 import { LocalLibraryPanel } from "../LocalLibraryPanel";
 import type { LibraryNavigationHandler } from "../Library/types";
 import { useScriptureNavigatorStore } from "../../stores/scriptureNavigatorStore";
+import { useConfigStore } from "../../stores/configStore";
 import { useSongStore } from "../../stores/songStore";
 import type { ProjectorSlide } from "../../types/state";
 
@@ -37,6 +38,16 @@ const BOOK_PAYLOAD = {
   ],
 };
 
+/** A second translation that has no John 3:3 — the versification case. */
+const SHORT_PAYLOAD = {
+  ...BOOK_PAYLOAD,
+  version: "SHORT",
+  chapters: [
+    BOOK_PAYLOAD.chapters[0],
+    { number: 3, verses: BOOK_PAYLOAD.chapters[1].verses.slice(0, 2) },
+  ],
+};
+
 describe("scripture navigator (SS-081)", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -49,6 +60,10 @@ describe("scripture navigator (SS-081)", () => {
     sentLive = [];
     previewed = [];
     useScriptureNavigatorStore.getState().reset();
+    // selectBible writes the chosen version to the config store, which persists
+    // across tests in this file; without this a later test starts on whichever
+    // version the previous one picked.
+    useConfigStore.setState({ bibleVersion: "TEST" });
     useSongStore.setState({ songs: [], initialized: true });
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     // jsdom has no scrollIntoView; every verse row gets a spy via the prototype.
@@ -57,11 +72,16 @@ describe("scripture navigator (SS-081)", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
       const url = String(input);
       const body = url.includes("/api/bible/versions")
-        ? { versions: [{ abbreviation: "TEST", name: "Test Bible", available: true, verse_count: 5 }] }
+        ? {
+          versions: [
+            { abbreviation: "TEST", name: "Test Bible", available: true, verse_count: 5 },
+            { abbreviation: "SHORT", name: "Short Bible", available: true, verse_count: 4 },
+          ],
+        }
         : url.includes("/api/bible/books")
           ? { books: [BOOK_PAYLOAD.book] }
           : url.includes("/api/bible/book")
-            ? BOOK_PAYLOAD
+            ? (url.includes("SHORT") ? SHORT_PAYLOAD : BOOK_PAYLOAD)
             : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     }));
@@ -77,13 +97,22 @@ describe("scripture navigator (SS-081)", () => {
     vi.unstubAllGlobals();
   });
 
+  /**
+   * Re-render with whatever is currently on air. The panel learns what is live
+   * from this prop, exactly as App.tsx feeds it, and a version switch has to
+   * know whether the open reference was live in order to re-send it.
+   */
   const render = async () => {
+    const live = sentLive.at(-1);
+    const liveLabel = live
+      ? `${live.reference.book} ${live.reference.chapter}:${live.reference.verse}`
+      : null;
     await act(async () => root.render(
       <LocalLibraryPanel
         activeTab="scriptures"
         onActiveTabChange={vi.fn()}
         previewReference={null}
-        liveReference={null}
+        liveReference={liveLabel}
         onPreviewSlide={(slide) => { previewed.push(slide); }}
         onSendLive={(slide) => { sentLive.push(slide); }}
         onNavigationHandlerChange={(handler) => { navigate = handler; }}
@@ -235,6 +264,59 @@ describe("scripture navigator (SS-081)", () => {
 
     expect(previewed.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
     expect(sentLive).toHaveLength(0);
+  });
+
+  it("carries a live reference into the version the operator picks", async () => {
+    await render();
+    await settle();
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 2 });
+    });
+    await settle();
+
+    // Put it on air, then switch translation.
+    const row = verseRow("The same came to Jesus by night")!;
+    await act(async () => row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(sentLive.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
+    await render();
+    await settle(2);
+
+    const shortVersion = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("Short Bible"))!;
+    await act(async () => shortVersion.click());
+    await settle();
+
+    // Same verse, new translation — and the place was not thrown away.
+    expect(sentLive).toHaveLength(2);
+    expect(sentLive.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
+    expect(sentLive.at(-1)?.version).toBe("SHORT");
+  });
+
+  it("keeps the old version live when the verse is missing, and says so", async () => {
+    await render();
+    await settle();
+    act(() => {
+      // John 3:3 exists in TEST but not in SHORT.
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 3 });
+    });
+    await settle();
+
+    const row = verseRow("Except a man be born again")!;
+    await act(async () => row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    const liveBefore = sentLive.length;
+    await render();
+    await settle(2);
+
+    const shortVersion = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("Short Bible"))!;
+    await act(async () => shortVersion.click());
+    await settle();
+
+    // Nothing new went on air: clearing the output because a lookup failed
+    // would be a blank screen mid service.
+    expect(sentLive).toHaveLength(liveBefore);
+    expect(container.textContent).toContain("is not in SHORT");
+    expect(container.textContent).toContain("still live");
   });
 
   it("sends live on Enter from a verse row", async () => {
