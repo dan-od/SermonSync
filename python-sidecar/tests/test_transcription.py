@@ -6,6 +6,7 @@ import asyncio
 import time
 
 import numpy as np
+import pytest
 from engine.audio import vad
 from engine.audio.capture import float_to_pcm16
 from engine.transcription import buffer as buffer_mod
@@ -432,3 +433,109 @@ def test_segmentation_defaults():
     assert st.max_chunk_seconds == 6.0
     assert st.min_flush_seconds == 0.4
     assert st.silence_flush_seconds + vad.EnergyVAD().hangover_ms / 1000 == 0.8
+
+
+# --------------------------------------------------------------------------
+# SS-080: the soft cut
+# --------------------------------------------------------------------------
+
+
+def _loaded(transcriber: streaming.StreamingTranscriber, seconds: float) -> None:
+    """Put `seconds` of silence in the buffer without going through feed()."""
+    transcriber._buf.extend(b"\x00\x00" * int(seconds * transcriber.sample_rate))
+
+
+def test_soft_cut_waits_until_enough_audio_has_built_up():
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    now = 1000.0
+    _loaded(t, 1.0)
+    # A perfectly good pause, but only a second of audio behind it: cutting
+    # here would hand Whisper a fragment too short to transcribe well.
+    t._pause_marks = [(int(0.6 * 16000 * 2), now - 0.4, now - 0.2)]
+    assert t._soft_cut(now) is None
+
+
+def test_soft_cut_takes_the_most_recent_usable_pause():
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    now = 1000.0
+    _loaded(t, 4.0)
+    early = (int(1.0 * 16000 * 2), now - 3.1, now - 3.0)
+    recent = (int(3.0 * 16000 * 2), now - 1.1, now - 1.0)
+    t._pause_marks = [early, recent]
+    # `early` is outside the 1.5 s lookback; `recent` is the cut point.
+    assert t._soft_cut(now) == recent
+
+
+def test_soft_cut_ignores_a_pause_that_is_no_longer_recent():
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    now = 1000.0
+    _loaded(t, 4.0)
+    # Cutting at a pause from four seconds ago would emit stale audio and
+    # leave the live tail waiting even longer.
+    t._pause_marks = [(int(2.0 * 16000 * 2), now - 4.2, now - 4.0)]
+    assert t._soft_cut(now) is None
+
+
+def test_soft_cut_will_not_produce_a_chunk_below_the_flush_floor():
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    now = 1000.0
+    _loaded(t, 3.0)
+    # The pause sits 0.1 s into the buffer, under min_flush_seconds (0.4).
+    t._pause_marks = [(int(0.1 * 16000 * 2), now - 0.5, now - 0.3)]
+    assert t._soft_cut(now) is None
+
+
+def test_feed_records_a_pause_as_the_vad_heard_it():
+    """Capture forwards speech frames only, so a gap between feeds is a
+    non-speech run — that is what makes it a free cut point."""
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t._running = True
+    frame = b"\x00\x00" * 1600  # 0.1 s
+
+    t.feed(frame)
+    t.feed(frame)  # continuous speech: no mark
+    assert t._pause_marks == []
+
+    t._last_feed_ts -= 0.5  # a half-second of non-speech
+    boundary = t._fed_bytes
+    t.feed(frame)
+
+    assert len(t._pause_marks) == 1
+    offset, speech_end, resumed = t._pause_marks[0]
+    assert offset == boundary
+    assert resumed - speech_end >= t.soft_pause_seconds
+
+
+def test_a_soft_cut_keeps_the_live_tail():
+    """The cut emits the audio before the pause and keeps what follows.
+
+    Dropping the tail, which an ordinary cut does because the buffer is empty
+    by then, would lose the words the speaker had already resumed saying.
+    """
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    now = 1000.0
+    _loaded(t, 4.0)
+    mark = (int(3.0 * 16000 * 2), now - 1.1, now - 1.0)
+    t._pause_marks = [mark]
+
+    soft = t._soft_cut(now)
+    assert soft == mark
+
+    offset = soft[0]
+    cut_len = offset - t._buf_offset
+    chunk = bytes(t._buf[:cut_len])
+    del t._buf[:cut_len]
+    t._buf_offset = offset
+
+    assert len(chunk) / (t.sample_rate * 2) == 3.0
+    assert t._buffered_seconds() == 1.0
+
+
+def test_cut_timing_reports_a_soft_cut_as_its_own_reason():
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    cut_ts = 2000.0
+    # The cut was due 0.2 s after speech stopped; it happened 0.25 s after.
+    timing = t._cut_timing("soft", int(3.0 * 16000 * 2), cut_ts, cut_ts - 0.25)
+    assert timing["buffered"] == 3.0
+    assert timing["waited_ms"] == pytest.approx(50.0, abs=1.0)
+    assert timing["speech_end_ago_ms"] > 0
