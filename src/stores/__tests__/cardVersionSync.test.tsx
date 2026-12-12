@@ -107,6 +107,47 @@ describe("card version sync (SS-081b)", () => {
     expect(kept.version).toBe("KJV");
   });
 
+  it("still refreshes a card whose first fetch was cut short by a new card", async () => {
+    // The regression, found in a live run: every arriving suggestion re-runs
+    // the effect and aborts the request in flight. Marking a card as tried
+    // before fetching meant an aborted card was never retried — 3 John 1:2 sat
+    // in NLT while every card around it moved to NKJV.
+    let release: (() => void) | null = null;
+    const firstCallBlocked = new Promise<void>((resolve) => { release = resolve; });
+    let calls = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        // Hold the first request open, then fail it the way an abort does.
+        await firstCallBlocked;
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        throw error;
+      }
+      return new Response(
+        JSON.stringify({ text: "refreshed wording", version: "NIV" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }));
+
+    useSuggestionStore.setState({ cards: [card()] });
+    await act(async () => root.render(<Harness />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+
+    // A second suggestion lands, which re-runs the effect and aborts the first.
+    act(() => {
+      useSuggestionStore.setState({ cards: [card(), card({ id: "c2" })] });
+    });
+    act(() => { release?.(); });
+    await settle();
+
+    // Both cards end up in the chosen version; neither is stranded.
+    const cards = useSuggestionStore.getState().cards;
+    expect(cards.every((c) => c.version === "NIV")).toBe(true);
+    expect(cards.every((c) => c.text === "refreshed wording")).toBe(true);
+  });
+
   it("leaves a card already in the chosen version alone", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);

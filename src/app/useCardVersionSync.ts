@@ -36,15 +36,24 @@ function lookupPath(book: string, chapter: number, verse: number, version: strin
  *
  * Failures are left alone rather than retried in a loop. A card keeps the text
  * it arrived with, which is the safe direction: wrong translation beats no
- * verse at all when something is about to go on screen. `attempted` holds the
- * card/version pairs already tried so a 404 from a versification gap does not
- * spin.
+ * verse at all when something is about to go on screen.
+ *
+ * Two sets, not one, and the difference matters. `failed` is for lookups that
+ * genuinely came back wrong — a versification gap, a 404 — and stops them being
+ * retried for ever. `inFlight` only stops the same card being fetched twice at
+ * once. An earlier version marked a card as tried *before* fetching, which read
+ * fine until a live service proved otherwise: every new suggestion re-runs this
+ * effect and aborts the in-flight request, so a card whose fetch was cut short
+ * by the next card arriving was marked tried and never refreshed again. In a
+ * real run 3 John 1:2 sat in NLT while everything around it moved to NKJV.
+ * An abort is not a failure, so it must leave no trace.
  */
 export function useCardVersionSync() {
   const cards = useSuggestionStore((s) => s.cards);
   const retextCard = useSuggestionStore((s) => s.retextCard);
   const bibleVersion = useConfigStore((s) => s.bibleVersion);
-  const attempted = useRef<Set<string>>(new Set());
+  const failed = useRef<Set<string>>(new Set());
+  const inFlight = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!bibleVersion) {
@@ -60,10 +69,10 @@ export function useCardVersionSync() {
     void (async () => {
       for (const card of stale) {
         const key = `${card.id}:${bibleVersion}`;
-        if (attempted.current.has(key)) {
+        if (failed.current.has(key) || inFlight.current.has(key)) {
           continue;
         }
-        attempted.current.add(key);
+        inFlight.current.add(key);
 
         const { book, chapter, verse, verseEnd } = card.reference;
         const last =
@@ -86,8 +95,14 @@ export function useCardVersionSync() {
             retextCard(card.id, parts.join(" "), bibleVersion);
           }
         } catch {
-          // Versification gap or the API being unavailable: keep the text the
-          // card arrived with rather than blanking a card about to go live.
+          // An abort means the deck changed under us — another suggestion
+          // arrived — and this card simply has not been tried yet. Only a real
+          // failure is remembered, or a card could be skipped for ever.
+          if (!controller.signal.aborted) {
+            failed.current.add(key);
+          }
+        } finally {
+          inFlight.current.delete(key);
         }
       }
     })();
