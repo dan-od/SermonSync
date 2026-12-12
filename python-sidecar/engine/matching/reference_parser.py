@@ -73,6 +73,11 @@ TENS = {
 CHAPTER_WORDS = frozenset({"chapter", "chapters"})
 VERSE_WORDS = frozenset({"verse", "verses"})
 RANGE_WORDS = frozenset({"-", "to", "through", "thru", "till", "until"})
+# SS-080: adverbs that may precede a range word ("up to", "up till", "down to").
+RANGE_LEAD_WORDS = frozenset({"up", "down"})
+# SS-080: how recently the book must have been spoken for a carried book to
+# name a *different* chapter. See ReferenceTracker._stale_chapter_change.
+CHAPTER_CHANGE_CARRY_TTL = 30.0
 MAX_CHAPTER = 150
 MAX_VERSE = 176
 MAX_RANGE = 40
@@ -254,10 +259,57 @@ class _Tok:
 
 def _tokenize(text: str) -> list[_Tok]:
     norm = text.lower().replace("–", "-").replace("—", "-").replace("’", "'")
-    return [
-        _Tok(m.group(), m.start(), m.end(), text[m.start()].isupper())
-        for m in _TOKEN_RE.finditer(norm)
-    ]
+    return _merge_glued_numbers(
+        [
+            _Tok(m.group(), m.start(), m.end(), text[m.start()].isupper())
+            for m in _TOKEN_RE.finditer(norm)
+        ]
+    )
+
+
+def _merge_glued_numbers(toks: list[_Tok]) -> list[_Tok]:
+    """Join a digit run to a number word written straight onto it.
+
+    SS-080: Whisper renders a spoken "thirty-seven thirty-one" as "373one" —
+    digits for the part it heard as a number and a word for the rest, with no
+    space between them. Tokenized apart, the digits read as a collapsed
+    "37:3" and the orphaned word is dropped, which is how Isaiah 37:31 ("the
+    remnant that is escaped of the house of Judah") was recorded as Isaiah
+    37:3 in the eval captions. Only merges when the two touch, so ordinary
+    "37 one" is untouched.
+    """
+    out: list[_Tok] = []
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if (
+            tok.is_digits
+            and i + 1 < len(toks)
+            and toks[i + 1].start == tok.end
+            and (toks[i + 1].text in UNITS or toks[i + 1].text in TEENS)
+        ):
+            nxt = toks[i + 1]
+            value = UNITS.get(nxt.text, TEENS.get(nxt.text, 0))
+            out.append(_Tok(tok.text + str(value), tok.start, nxt.end, tok.capitalized))
+            i += 2
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def _trailing_range_word(tail: str) -> bool:
+    """True when `tail` is only a range word — "to", "up to", "down to
+    verse" — so the verse after it has not arrived yet (SS-080)."""
+    words = [tok.text for tok in _tokenize(tail)]
+    if not words:
+        return False
+    if words and words[0] in RANGE_LEAD_WORDS:
+        words = words[1:]
+    if not words or words[0] not in RANGE_WORDS:
+        return False
+    rest = words[1:]
+    return not rest or (len(rest) == 1 and rest[0] in VERSE_WORDS)
 
 
 def _word(toks: list[_Tok], i: int) -> str | None:
@@ -331,7 +383,14 @@ def _verse_and_range(
     (verse, verse_end, next_index, separator, verse_digit_string_or_None)."""
     w = _word(toks, k)
     sep, j = None, k
-    if w in (":", "."):
+    if w in (":", ".", "-"):
+        # SS-080: a hyphen straight after the chapter is how ASR writes
+        # "Luke eleven one" -> "Luke 11-1", so read it as the chapter/verse
+        # separator. A hyphen after a *complete* chapter:verse is a range and
+        # is handled below, which is why this only fires at the position
+        # directly after the chapter number. Invalid readings still fall
+        # through to the DB validity check in the caller, so "Psalm 28-22"
+        # (Psalm 28 has 9 verses) resolves to nothing rather than a bad card.
         if k + 1 < len(toks) and toks[k + 1].is_digits:
             sep, j = "colon", k + 1
     elif w == ",":
@@ -353,6 +412,13 @@ def _verse_and_range(
     verse, j, verse_digits = num
     end = None
     w = _word(toks, j)
+    # SS-080: "up to", "up till" and "down to" are how preachers actually say
+    # a range ("Luke 6:13 up till 14", "Philippians two five down to verse
+    # eleven" — both seen in the eval captions). RANGE_WORDS is single-token,
+    # so step over the leading adverb and let the range word itself match.
+    if w in RANGE_LEAD_WORDS and _word(toks, j + 1) in RANGE_WORDS:
+        j += 1
+        w = _word(toks, j)
     if w in RANGE_WORDS or w == "and":
         k2 = j + 1
         if _word(toks, k2) in VERSE_WORDS:
@@ -618,6 +684,10 @@ class ReferenceTracker:
         # (global_start, global_end, time, context_after) for every reference seen.
         self._history: list[tuple[int, int, float, RefContext]] = []
         self._emitted: list[SpokenRef] = []  # global spans, with spoken time
+        # SS-080: set once a stale chapter change shows the preacher has moved
+        # to a passage whose book we never heard. Cleared by the next spoken
+        # book. See _stale_chapter_change.
+        self._carry_blocked = False
 
     def reset(self) -> None:
         self.__init__(self.window_seconds, self.context_ttl)
@@ -657,21 +727,45 @@ class ReferenceTracker:
         del self._segments[:old]
 
         window_start = self._segments[0].offset
-        base = next(
+        base, base_t = next(
             (
-                ctx.copy()
+                (ctx.copy(), t)
                 for _, end, t, ctx in reversed(self._history)
                 if end <= window_start and t_end - t <= self.context_ttl
             ),
-            RefContext(),
+            (RefContext(), None),
         )
         self._history = [h for h in self._history if h[1] <= window_start]
         joined = " ".join(seg.text for seg in self._segments)
         ctx = base
         new: list[SpokenRef] = []
-        for ref in parse_references(joined, ctx, include_chapters=True, include_markers=True):
+        # SS-080: snapshot the carried chapter before parsing. `ctx` *is* `base`
+        # and parse_references updates it in place as it walks the text, so by
+        # the time the guard below runs the "previous" chapter has already been
+        # overwritten by the one in this very window.
+        base_chapter = base.chapter
+        parsed = list(parse_references(joined, ctx, include_chapters=True, include_markers=True))
+        # SS-080: was a book actually spoken in this window, or is every book
+        # here inherited from `base`? See _stale_chapter_change.
+        book_in_window = any(r.kind not in ("carry", "next") for r in parsed)
+        if book_in_window:
+            self._carry_blocked = False
+        for ref in parsed:
             g_start, g_end = window_start + ref.start, window_start + ref.end
             spoken = self._time_at(g_end)
+            # SS-080: a stale chapter change must not become context either.
+            # The chapter-only marker is recorded before the verse is checked,
+            # so dropping just the verse still left the wrong book/chapter in
+            # history, and the *next* "verse N" carried from it as an ordinary
+            # same-chapter carry — which is how Nehemiah 6:16, :17 and :18
+            # followed the dropped Nehemiah 6:14 in the eval captions.
+            if self._stale_chapter_change(ref, base_chapter, base_t, t_end, book_in_window):
+                self._carry_blocked = True
+                continue
+            if self._carry_blocked and ref.kind in ("carry", "next"):
+                # The book of the passage being read is unknown: carrying the
+                # one from before the move only relabels the same wrong guess.
+                continue
             self._history.append((g_start, g_end, spoken, self._context_after(ref)))
             if ref.verse is None:
                 continue
@@ -692,12 +786,65 @@ class ReferenceTracker:
         self._emitted = [r for r in self._emitted if (r.t or 0) >= horizon]
         return new
 
+    def _stale_chapter_change(
+        self,
+        ref: SpokenRef,
+        base_chapter: int | None,
+        base_t: float | None,
+        t_end: float,
+        book_in_window: bool,
+    ) -> bool:
+        """True when a carried book is too stale to name a *new* chapter.
+
+        SS-080. Carry-over is what lets "verse 32" resolve after "Exodus
+        12:31", and it has to reach a fair way back: in the eval captions a
+        preacher read Ezekiel 36:25, :26 and :27 with gaps of 49 s and 130 s.
+        But the same 300 s window let a stale book name a passage the preacher
+        had already left, and every such case was a wrong card:
+
+            Nehemiah 13 carried 245 s -> "chapter 6 ... verse 14"
+                really 2 Corinthians 6:14, "be not unequally yoked"
+            Joshua 5   carried 136 s -> "chapter 44 ... verse 9"
+                really Ezekiel 44:9, "no stranger, uncircumcised in heart"
+            John 1     carried 119 s -> "ten verse ten"
+                really John 10:10, "the thief cometh"
+
+        Time alone cannot separate those from the good ones — the worst
+        legitimate gap (130 s) is longer than the shortest bad one (100 s).
+        What does separate them, across all 13 carries checked against
+        bible.db, is whether the carry *changes the chapter*: every good one
+        kept it, every bad one moved. A preacher moving to a new chapter says
+        its book; when the text names a new chapter and no book at all, the
+        book was lost by ASR, so we do not know it and must not guess.
+
+        Still allowed inside CHAPTER_CHANGE_CARRY_TTL, which covers "John
+        chapter 3 verse 16 ... now chapter 4 verse 1" said in one breath. The
+        shortest bad gap above is 100 s, so 30 s leaves a 3x margin either
+        way. Only applies when no book was spoken in this window at all.
+        """
+        if ref.kind not in ("carry", "next") or book_in_window:
+            return False
+        if base_chapter is None or ref.chapter == base_chapter:
+            return False
+        return base_t is None or (t_end - base_t) > CHAPTER_CHANGE_CARRY_TTL
+
     @staticmethod
     def _may_continue(joined: str, ref: SpokenRef) -> bool:
         """A reference that ends the text on a tens word or "hundred" (no
-        punctuation after it) may still be growing in the next chunk."""
-        if joined[ref.end:].strip():
-            return False
+        punctuation after it) may still be growing in the next chunk.
+
+        SS-080: so may one followed by nothing but a range word. Captions and
+        transcription chunks split mid-reference often — the eval set has
+        "chapter nine from verse six to" / "seven." and "Philippians two five
+        down to verse" / "eleven" — and emitting the start verse the moment it
+        parses loses the range for good. Waiting only while the range word is
+        the *last* thing in the text is self-healing: as soon as any other
+        word arrives the reference is emitted as a single verse, so a stray
+        trailing "to" costs one chunk of delay rather than the reference.
+        """
+        tail = joined[ref.end:].strip()
+        if tail:
+            return _trailing_range_word(tail)
         toks = _tokenize(joined[ref.start : ref.end])
         return bool(toks) and (toks[-1].text in TENS or toks[-1].text == "hundred")
 
