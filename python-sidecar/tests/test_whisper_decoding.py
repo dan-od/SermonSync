@@ -164,3 +164,31 @@ def test_mlx_engine_maps_decode_options_and_keeps_filter_fields(monkeypatch):
     assert segs[0]["text"] == "John 3:16"
     assert segs[0]["avg_logprob"] == -0.1
     assert segs[0]["compression_ratio"] == 1.5
+
+
+def test_mlx_engine_reports_the_temperature_it_settled_on(monkeypatch):
+    """SS-079: `temps_used` in the latency report must work on Metal too.
+
+    SS-078 added the latency instrumentation's temperature column by reading
+    `temperature` off the segment, but only mapped it on the faster-whisper
+    side. mlx-whisper reports it just the same, so leaving it out made the
+    retry column read null for every Metal run instead of measuring anything.
+    """
+    import sys
+    import types
+
+    def fake_transcribe(audio, **kwargs):
+        return {"language": "en", "segments": [
+            {"text": "a", "start": 0.0, "end": 1.0, "avg_logprob": -0.1,
+             "no_speech_prob": 0.01, "compression_ratio": 1.5, "temperature": 0.0},
+            {"text": "b", "start": 1.0, "end": 2.0, "avg_logprob": -0.2,
+             "no_speech_prob": 0.02, "compression_ratio": 1.6, "temperature": 0.4},
+        ]}
+
+    monkeypatch.setitem(
+        sys.modules, "mlx_whisper", types.SimpleNamespace(transcribe=fake_transcribe)
+    )
+    eng = whisper_engine.MLXWhisperEngine("large-v3-turbo", "repo")
+    segs = eng.transcribe(np.zeros(1600, dtype="float32"), "en")
+
+    assert [s["temperature"] for s in segs] == [0.0, 0.4]

@@ -4,6 +4,14 @@ websockets
 sounddevice
 numpy
 faster-whisper
+
+# SS-079: the Metal backend. whisper_engine prefers mlx-whisper on Apple
+# Silicon and silently falls back to faster-whisper on CPU int8 when it is
+# missing — which is what every Mac dev box had been doing since SS-066 chose
+# large-v3-turbo *for* this backend. The marker matches _is_apple_silicon()
+# exactly, so Windows and Linux installs resolve it away rather than failing
+# on a package that has no wheel for them.
+mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"
 chromadb
 
 # Optional (large; enable real Stage 3/4 quality):
