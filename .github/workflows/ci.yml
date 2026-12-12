@@ -178,6 +178,13 @@ jobs:
           $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
           Set-Content -Path "src-tauri/binaries/python-sidecar-$target.exe" -Value "python-sidecar placeholder (CI check)"
+          # tauri.windows.conf.json declares these as bundle resources, and
+          # tauri-build checks every declared resource path exists while the
+          # build script runs — which `cargo check` does run. They have to be
+          # staged here too, not only for a real bundle.
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/sidecar, src-tauri/resources/whisper | Out-Null
+          Set-Content -Path src-tauri/resources/sidecar/CI_PLACEHOLDER.txt -Value "sidecar resources omitted in CI"
+          Set-Content -Path src-tauri/resources/whisper/CI_PLACEHOLDER.txt -Value "Whisper model omitted in CI"
 
       - name: cargo check
         working-directory: src-tauri
