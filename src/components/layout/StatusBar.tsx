@@ -59,6 +59,7 @@ export function StatusBar({
   const isSpeech = useAudioStore((state) => state.isSpeech);
   const decayMeter = useAudioStore((state) => state.decayMeter);
   const latencyMs = useSessionStore((state) => state.lastLatencyMs);
+  const speechToTextMs = useSessionStore((state) => state.lastSpeechToTextMs);
   const sessionUptimeSeconds = useSessionStore((state) => state.uptimeSeconds);
   const { appUptimeSeconds } = useAppUptime();
   const uptimeSeconds = Math.max(sessionUptimeSeconds, appUptimeSeconds);
@@ -176,8 +177,31 @@ export function StatusBar({
       <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0, flex: "0 1 auto" }}>
         <span style={{ color: "var(--fg-subtle)" }}>{sampleRateLabel}</span>
         <span style={{ color: "var(--fg-subtle)" }}>|</span>
-        <span style={{ color: "var(--fg-subtle)", letterSpacing: "0.05em" }}>LAT</span>
+        {/*
+          SS-080: this used to read "LAT", which an operator reads as "how far
+          behind the transcript is". It is not that: the sidecar measures it
+          from the first audio in the chunk, so it carries the whole chunk
+          length plus inference and read 7463 ms in a session where text was
+          arriving about 2 s after the speaker. Relabelled to what it is, with
+          the responsiveness figure beside it.
+        */}
+        <span
+          style={{ color: "var(--fg-subtle)", letterSpacing: "0.05em" }}
+          title="Age of the oldest audio in the last transcribed chunk when its text appeared (chunk length plus inference)"
+        >
+          CHUNK AGE
+        </span>
         <span style={{ color: "var(--fg-base)" }}>{formatLatency(latencyMs)}</span>
+        <span style={{ color: "var(--fg-subtle)" }}>|</span>
+        <span
+          style={{ color: "var(--fg-subtle)", letterSpacing: "0.05em" }}
+          title="Speech end to text on screen — how far behind the speaker the transcript is"
+        >
+          SPEECH&rarr;TEXT
+        </span>
+        <span style={{ color: "var(--fg-base)" }}>
+          {speechToTextMs === null ? "—" : formatLatency(speechToTextMs)}
+        </span>
         <span style={{ color: "var(--fg-subtle)" }}>|</span>
         <span style={{ color: "var(--fg-subtle)", letterSpacing: "0.05em" }}>UP</span>
         <span style={{ color: "var(--fg-base)" }}>{formatUptime(uptimeSeconds)}</span>

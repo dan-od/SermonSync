@@ -115,6 +115,45 @@ describe("sessionStore", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
   });
 
+  it("keeps the speech-to-text figure separate from chunk age (SS-080)", () => {
+    // `latency_ms` is measured from the first audio in the chunk, so it
+    // carries the whole chunk length; `speech_to_text_ms` starts where the
+    // speaker stopped. The status bar shows them as two different things.
+    useSessionStore.getState().applySystemStatus({
+      type: "system_status",
+      uptime_seconds: 120,
+      latency_ms: 7463,
+      latency_avg_ms: 7000,
+      latency_peak_ms: 8000,
+      speech_to_text_ms: 1964,
+      speech_to_text_avg_ms: 2010,
+      status: "degraded",
+      alert: false,
+      pipeline_stages_healthy: [true, true, true, true],
+      stages: {},
+    });
+
+    const state = useSessionStore.getState();
+    expect(state.lastLatencyMs).toBe(7463);
+    expect(state.lastSpeechToTextMs).toBe(1964);
+  });
+
+  it("reports no speech-to-text figure when the sidecar omits it", () => {
+    useSessionStore.getState().applySystemStatus({
+      type: "system_status",
+      uptime_seconds: 5,
+      latency_ms: 420,
+      latency_avg_ms: 400,
+      latency_peak_ms: 500,
+      status: "stable",
+      alert: false,
+      pipeline_stages_healthy: [true, true, true, true],
+      stages: {},
+    });
+
+    expect(useSessionStore.getState().lastSpeechToTextMs).toBeNull();
+  });
+
   it("applies sidecar system status telemetry", () => {
     useSessionStore.getState().applySystemStatus({
       type: "system_status",

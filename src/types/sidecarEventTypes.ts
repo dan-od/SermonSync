@@ -88,6 +88,14 @@ export interface SidecarSystemStatusEvent {
   latency_age_ms?: number | null;
   latency_avg_ms: number;
   latency_peak_ms: number;
+  /**
+   * SS-080: speech end -> text on screen. `latency_ms` is measured from the
+   * *first* audio in the chunk, so it includes the whole chunk length; these
+   * start where the speaker stopped. Optional because an older sidecar does
+   * not send them.
+   */
+  speech_to_text_ms?: number | null;
+  speech_to_text_avg_ms?: number | null;
   status: "idle" | "stable" | "degraded" | "alert";
   alert: boolean;
   pipeline_stages_healthy: boolean[];

@@ -439,9 +439,17 @@ class StreamingTranscriber:
                     received_ts = self._first_chunk_ts or time.time()
                     self._first_chunk_ts = None
                     self._last_partial_ts = time.time()
+                    # SS-080: where the speech actually ended, which is the
+                    # VAD hangover before the last forwarded frame — the same
+                    # reasoning as _cut_timing's speech_end_ago_ms, computed
+                    # here because the status figure must not depend on the
+                    # eval tap being switched on.
+                    speech_end_ts = (
+                        last_feed_ts if last_feed_ts is not None else cut_ts
+                    ) - _hangover_seconds()
                     try:
                         await self._infer_and_emit(
-                            chunk, received_ts, self._chunk_seq, cut_ts
+                            chunk, received_ts, self._chunk_seq, cut_ts, speech_end_ts
                         )
                     finally:
                         self._final_pending = False
@@ -576,7 +584,12 @@ class StreamingTranscriber:
         return True
 
     async def _infer_and_emit(
-        self, pcm: bytes, received_ts: float, seq: int = 0, cut_ts: float | None = None
+        self,
+        pcm: bytes,
+        received_ts: float,
+        seq: int = 0,
+        cut_ts: float | None = None,
+        speech_end_ts: float | None = None,
     ) -> None:
         epoch = self._epoch
         audio = pcm16_to_float(pcm)
@@ -607,6 +620,8 @@ class StreamingTranscriber:
             (emit_ts - infer_start) * 1000, len(audio) / self.sample_rate
         )
         monitor.record_end_to_end(latency_ms)
+        if speech_end_ts is not None:
+            monitor.record_speech_to_text((emit_ts - speech_end_ts) * 1000)
         monitor.clear_error("transcription")
         if self.hallucination_filter:
             alone = len([s for s in segments if s["text"]]) == 1

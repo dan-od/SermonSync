@@ -45,12 +45,17 @@ class Monitor:
         self._start = time.time()
         self._e2e: deque[float] = deque(maxlen=100)
         self._last_e2e_at: float | None = None
+        # SS-080: speech end -> text on screen. `latency_ms` above measures
+        # from the *first* audio in the chunk, so it carries the whole chunk
+        # length; this one starts where the speaker stopped talking.
+        self._speech_to_text: deque[float] = deque(maxlen=100)
         self._stages: dict[str, StageStats] = {s: StageStats() for s in PIPELINE_STAGES}
 
     def reset(self) -> None:
         self._start = time.time()
         self._e2e.clear()
         self._last_e2e_at = None
+        self._speech_to_text.clear()
         for s in self._stages.values():
             s.latencies.clear()
             s.error_count = 0
@@ -68,6 +73,10 @@ class Monitor:
     def record_end_to_end(self, ms: float) -> None:
         self._e2e.append(ms)
         self._last_e2e_at = time.time()
+
+    def record_speech_to_text(self, ms: float) -> None:
+        """SS-080: how long after the speaker stopped the text appeared."""
+        self._speech_to_text.append(max(0.0, ms))
 
     def flag_error(self, stage: str) -> None:
         if stage in self._stages:
@@ -104,6 +113,15 @@ class Monitor:
             ),
             "latency_avg_ms": int(avg),
             "latency_peak_ms": int(peak),
+            # SS-080: added, never replacing latency_ms — see the deque above.
+            "speech_to_text_ms": (
+                int(self._speech_to_text[-1]) if self._speech_to_text else None
+            ),
+            "speech_to_text_avg_ms": (
+                int(sum(self._speech_to_text) / len(self._speech_to_text))
+                if self._speech_to_text
+                else None
+            ),
             "status": health,
             "alert": last > ALERT_THRESHOLD_MS,
             "pipeline_stages_healthy": [self._stages[s].healthy for s in PIPELINE_STAGES],
