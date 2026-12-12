@@ -549,7 +549,7 @@ def score_run_dir(run_dir: str | Path) -> Path:
     run = load_run(run_dir)
     metrics, details = score_run(run)
     out = Path(run_dir)
-    (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     # SS-078: the latency budget on its own, for before/after comparison.
     (out / "latency.json").write_text(
         json.dumps(
@@ -559,9 +559,10 @@ def score_run_dir(run_dir: str | Path) -> Path:
                 "stages": metrics["ss078_latency"],
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
-    (out / "details.json").write_text(json.dumps(details, indent=2))
+    (out / "details.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
     report = out / "report.md"
-    report.write_text(render_report(metrics, details))
+    report.write_text(render_report(metrics, details), encoding="utf-8")
     return report

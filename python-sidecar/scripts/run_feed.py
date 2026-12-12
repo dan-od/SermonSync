@@ -44,7 +44,7 @@ def lookup(source: str) -> dict:
         return {"source": source}
     import yaml
 
-    entries = yaml.safe_load(SOURCES.read_text()) or {}
+    entries = yaml.safe_load(SOURCES.read_text(encoding="utf-8")) or {}
     for entry in entries.get("sources", []):
         if entry.get("id") == source:
             if not entry.get("url"):
@@ -110,7 +110,9 @@ def main() -> int:
     if status.get("error"):
         print(f"error: {status['error']}", file=sys.stderr)
     if run_dir and (Path(run_dir) / "metrics.json").exists():
-        headline = json.loads((Path(run_dir) / "metrics.json").read_text())["headline"]
+        headline = json.loads(
+            (Path(run_dir) / "metrics.json").read_text(encoding="utf-8")
+        )["headline"]
         for key, value in headline.items():
             print(f"  {key:32} {value}")
     return 1 if status.get("error") else 0
