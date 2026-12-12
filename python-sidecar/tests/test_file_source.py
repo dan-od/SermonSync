@@ -145,3 +145,70 @@ def test_feed_controller_records_a_run(tmp_path, monkeypatch):
     meta = json.loads((controller.run_dir / "meta.json").read_text())
     assert meta["request"]["label"] == "unit clip"
     assert meta["engine"]["is_mock"] is True
+
+
+def test_cached_url_replays_when_the_host_refuses_metadata(tmp_path, monkeypatch, caplog):
+    """SS-079: a cached clip stays replayable after the source goes away.
+
+    The cache key is built from `extract_info`, so the cache used to be
+    unreachable whenever that call failed — which is what YouTube's bot check
+    does now, and it made every baseline measured from a URL unreproducible.
+    """
+    url = "https://www.youtube.com/watch?v=abc123"
+    entry = tmp_path / "youtube-abc123"
+    entry.mkdir()
+    audio = _write_wav(entry / "audio.wav", seconds=0.2)
+    prepared = fs.PreparedSource(
+        source=url,
+        source_id="youtube-abc123",
+        title="cached sermon",
+        audio_path=str(audio),
+        captions_path=None,
+        captions_kind="auto",
+        url=url,
+    )
+    (entry / "meta.json").write_text(json.dumps(prepared.to_dict()))
+
+    class _Refuses:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, *a, **kw):
+            raise RuntimeError("Sign in to confirm you're not a bot")
+
+    import yt_dlp
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _Refuses)
+
+    got = fs.prepare_source(url, cache_dir=tmp_path)
+    assert got.source_id == "youtube-abc123"
+    assert got.audio_path == str(audio)
+    assert "replaying the cached copy" in caplog.text
+
+
+def test_unreachable_url_with_no_cache_still_raises(tmp_path, monkeypatch):
+    """The fallback must not turn a genuine fetch failure into a silent pass."""
+
+    class _Refuses:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, *a, **kw):
+            raise RuntimeError("no such video")
+
+    import yt_dlp
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _Refuses)
+
+    with pytest.raises(RuntimeError, match="no such video"):
+        fs.prepare_source("https://www.youtube.com/watch?v=gone", cache_dir=tmp_path)
