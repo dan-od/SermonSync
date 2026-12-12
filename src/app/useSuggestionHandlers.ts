@@ -1,4 +1,4 @@
-import { useProjectorStore, useSuggestionStore, useTranscriptionStore } from "../stores";
+import { useProjectorStore, useScriptureNavigatorStore, useSuggestionStore, useTranscriptionStore } from "../stores";
 import { type ProjectorSlide, type SuggestionCard } from "../types/state";
 import { formatReference, toSlide } from "./helpers";
 import { passageLibrary } from "./passageLibrary";
@@ -9,6 +9,7 @@ export function useSuggestionHandlers(setWorkspaceTab: (tab: "suggestions") => v
   const updateCardStatus = useSuggestionStore((s) => s.updateStatus);
   const setPreviewSlide = useProjectorStore((s) => s.setPreview);
   const sendLiveSlide = useProjectorStore((s) => s.sendLive);
+  const openReference = useScriptureNavigatorStore((s) => s.openReference);
 
   const addManualTranscript = (text: string) => {
     const normalized = text.toLowerCase();
@@ -46,6 +47,9 @@ export function useSuggestionHandlers(setWorkspaceTab: (tab: "suggestions") => v
     const slide = toSlide(card);
     sendLiveSlide(slide, true);
     updateCardStatus(card.id, "sent");
+    // SS-081: so the operator can carry on reading with NEXT once the verse is
+    // on air, rather than being left with a card and nowhere to go.
+    openReference({ ...card.reference, verseEnd: card.reference.verseEnd });
   };
 
   const sendEditedCardLive = (card: SuggestionCard, slide: ProjectorSlide) => {

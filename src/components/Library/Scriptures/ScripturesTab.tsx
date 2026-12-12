@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { centreVerseRow } from "../../../lib/centreVerseRow";
 import { matchScriptureReferenceIncremental } from "../../../lib/scriptureSearch";
 import { setActiveBibleVersion } from "../../../lib/sidecarClient";
 import { useConfigStore } from "../../../stores/configStore";
+import { useScriptureNavigatorStore } from "../../../stores/scriptureNavigatorStore";
 import type { BibleBook, BibleBookPayload, BibleImportResult, BibleVerse, BibleVersionEntry, LocalBibleEntry, ScriptureSearchMode, SearchableLibraryTabProps } from "../types";
 import { slideActionButtonStyle } from "../styles";
 import { PaneEmpty } from "../shared";
@@ -48,6 +50,11 @@ export function ScripturesTab({
   // payload finishes loading — otherwise loadBook's "default to chapter 1" reset wins the race.
   const pendingReferenceRef = useRef<{ book: string; chapter: number; verse: number | null } | null>(null);
   const verseRowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  // SS-081: the span a range card asked for, so every verse in it is marked
+  // and not only the one that goes on air.
+  const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
+  const navigationRequest = useScriptureNavigatorStore((state) => state.request);
+  const clearNavigationRequest = useScriptureNavigatorStore((state) => state.clearRequest);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -225,13 +232,43 @@ export function ScripturesTab({
     wholeBibleResults,
   ]);
 
-  // Scroll the resolved verse into view once its row exists, e.g. after a reference search.
+  // SS-081: a suggestion card or a transcript chip asking for a reference.
+  // Uses the same pendingReferenceRef hand-off as the reference search above:
+  // when the book changes its payload is not loaded yet, so the chapter and
+  // verse are queued for loadBook rather than raced against its "default to
+  // chapter 1" reset.
+  useEffect(() => {
+    if (!navigationRequest || !selectedBible?.available) {
+      return;
+    }
+
+    const { book, chapter, verse, verseEnd } = navigationRequest;
+    const timeoutId = window.setTimeout(() => {
+      setHighlightRange(verseEnd != null ? { start: verse, end: verseEnd } : null);
+
+      if (selectedBook !== book) {
+        pendingReferenceRef.current = { book, chapter, verse };
+        setSelectedBook(book);
+      } else {
+        if (chapter !== selectedChapter) {
+          setSelectedChapter(chapter);
+        }
+        setSelectedVerse(verse);
+      }
+      clearNavigationRequest();
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [clearNavigationRequest, navigationRequest, selectedBible?.available, selectedBook, selectedChapter]);
+
+  // Scroll the resolved verse into view once its row exists, e.g. after a
+  // reference search or a card being opened. Centred, and skipped when the row
+  // is already comfortably on screen — see centreVerseRow.
   useEffect(() => {
     if (selectedVerse == null) {
       return;
     }
-    const row = verseRowRefs.current.get(selectedVerse);
-    row?.scrollIntoView({ block: "center" });
+    centreVerseRow(verseRowRefs.current.get(selectedVerse));
   }, [selectedVerse, displayedVerseRows]);
 
   const loadCatalog = useCallback(
@@ -704,6 +741,14 @@ export function ScripturesTab({
           {displayedVerseRows.map(({ book, chapter, verse }) => {
             const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
             const label = referenceLabel(slide);
+            // SS-081: every verse of a range card's span is banded, so the
+            // operator can see how far the passage runs. Scoped to the chapter
+            // the range belongs to, so moving away and back is not confusing.
+            const inHighlightRange =
+              highlightRange != null
+              && chapter === selectedChapter
+              && verse.verse >= highlightRange.start
+              && verse.verse <= highlightRange.end;
 
             return (
               <div key={`${book}-${chapter}-${verse.verse}`} style={{ position: "relative" }}>
@@ -728,7 +773,9 @@ export function ScripturesTab({
                   padding: "8px 12px",
                   background: selectedReference === label || (selectedReference === null && (liveReference === label || previewReference === label))
                     ? "var(--color-primary-muted)"
-                    : "transparent",
+                    : inHighlightRange
+                      ? "var(--bg-elevated)"
+                      : "transparent",
                   border: "none",
                   borderLeft:
                     selectedReference === label
