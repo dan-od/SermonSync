@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pathlib
 import shutil
 import time
 import wave
@@ -212,3 +213,60 @@ def test_unreachable_url_with_no_cache_still_raises(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="no such video"):
         fs.prepare_source("https://www.youtube.com/watch?v=gone", cache_dir=tmp_path)
+
+
+def test_cached_entry_survives_a_moved_checkout(tmp_path):
+    """A cache written before the repo moved still replays.
+
+    meta.json records an absolute audio_path. When the checkout moved from
+    ~/Documents/Codes to ~/Codes, seven of ten cached entries pointed at a
+    directory that no longer existed — including both dense-reference sets.
+    The offline fallback then found nothing and re-raised the extractor's
+    error, so a stale path presented as a YouTube bot-check.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-abc123"
+    entry.mkdir()
+    audio = entry / "audio.webm"
+    audio.write_bytes(b"not really audio")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=abc123",
+        "url": "https://www.youtube.com/watch?v=abc123",
+        # The path as an older machine layout recorded it.
+        "audio_path": (
+            "/Users/someone/Documents/Codes/SermonSync"
+            "/python-sidecar/eval_cache/youtube-abc123/audio.webm"
+        ),
+        "title": "Moved checkout",
+        "source_id": "youtube-abc123",
+        "media_duration": 123.0,
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=abc123", tmp_path)
+
+    assert found is not None, "a cached entry must survive the checkout moving"
+    assert pathlib.Path(found.audio_path) == audio
+    assert pathlib.Path(found.audio_path).is_file()
+
+
+def test_cached_entry_without_audio_is_not_claimed(tmp_path):
+    """An entry whose audio is genuinely gone still reports nothing.
+
+    The rebase must not turn a missing file into a path that only looks real,
+    or the caller would try to replay a clip that is not there.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-def456"
+    entry.mkdir()
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=def456",
+        "url": "https://www.youtube.com/watch?v=def456",
+        "audio_path": "/gone/audio.webm",
+        "title": "No audio",
+        "source_id": "youtube-def456",
+        "media_duration": 1.0,
+    }))
+
+    assert _cached_by_url("https://www.youtube.com/watch?v=def456", tmp_path) is None

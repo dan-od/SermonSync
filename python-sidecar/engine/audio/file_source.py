@@ -29,7 +29,7 @@ import shutil
 import subprocess
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 logger = logging.getLogger("sermonsync.audio.file_source")
@@ -133,6 +133,32 @@ def _english_key(tracks: dict, preferred: tuple[str, ...]) -> str | None:
     return None
 
 
+def _rebase_cached_audio(cached: PreparedSource, meta_path: Path) -> PreparedSource | None:
+    """`cached` with its audio path resolved against the entry's own directory.
+
+    `meta.json` records an absolute `audio_path`, so moving the checkout — this
+    one went from ~/Documents/Codes to ~/Codes — invalidated every entry
+    written before the move. Seven of ten were stale, including both
+    dense-reference sets, and the only symptom was the extractor error from the
+    network attempt that followed: a baseline measured from a URL looked like a
+    YouTube bot-check rather than a path that no longer exists.
+
+    The audio always sits beside its own meta.json, so the directory is the
+    reliable part and the stored absolute path is not. Returns None when the
+    entry really has no audio.
+    """
+    if Path(cached.audio_path).is_file():
+        return cached
+    beside = meta_path.parent / Path(cached.audio_path).name
+    if beside.is_file():
+        return replace(cached, audio_path=str(beside))
+    # Written by an older version, or renamed: take whatever audio is there.
+    any_audio = next(iter(sorted(meta_path.parent.glob("audio.*"))), None)
+    if any_audio is not None:
+        return replace(cached, audio_path=str(any_audio))
+    return None
+
+
 def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
     """A previously prepared source for this URL, found without the network.
 
@@ -155,8 +181,9 @@ def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
             continue
         if cached.url != url and cached.source != url:
             continue
-        if Path(cached.audio_path).is_file():
-            return cached
+        rebased = _rebase_cached_audio(cached, meta_path)
+        if rebased is not None:
+            return rebased
     return None
 
 
@@ -183,8 +210,9 @@ def _prepare_url(url: str, cache_dir: Path) -> PreparedSource:
 
     if meta_path.is_file():
         cached = PreparedSource(**json.loads(meta_path.read_text()))
-        if Path(cached.audio_path).is_file():
-            return cached
+        rebased = _rebase_cached_audio(cached, meta_path)
+        if rebased is not None:
+            return rebased
 
     audio = next(iter(sorted(target.glob("audio.*"))), None)
     if audio is None:
