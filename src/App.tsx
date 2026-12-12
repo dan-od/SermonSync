@@ -6,7 +6,7 @@ import { TranscriptTimelinePanel } from "./components/TranscriptTimelinePanel";
 import { AppLayout } from "./components/layout/AppLayout";
 import { EngineFailureBanner } from "./components/layout/EngineFailureBanner";
 import type { LibraryNavigationHandler, LibraryTab, ScriptureSearchMode } from "./components/Library/types";
-import { useConfigStore, useProjectorStore, useSessionStore, useTemplateStore, useTranscriptionStore } from "./stores";
+import { useConfigStore, useProjectorStore, useScriptureNavigatorStore, useSessionStore, useTemplateStore, useTranscriptionStore } from "./stores";
 import { useShortcutStore } from "./stores/shortcutStore";
 import { type Song } from "./stores/songStore";
 import { type ProjectorSlide } from "./types/state";
@@ -48,6 +48,23 @@ function App() {
     templates: "",
   });
   const librarySearchQuery = librarySearchQueries[libraryTab];
+
+  // SS-081: a card or a transcript chip asking for a reference brings the
+  // Scriptures tab forward. This lives here because App owns the library tab;
+  // the panel itself cannot put itself on screen. Only the tab changes —
+  // focus is deliberately left where the operator had it, since they may be
+  // typing in the transcript inject box when a suggestion lands.
+  const scriptureRequest = useScriptureNavigatorStore((state) => state.request);
+  useEffect(() => {
+    if (!scriptureRequest) {
+      return;
+    }
+    // Deferred by a tick, the way the library panels already do it, so the tab
+    // change is not a synchronous setState inside the effect that observed the
+    // request — that cascades renders through every lazy panel below.
+    const timeoutId = window.setTimeout(() => setLibraryTab("scriptures"), 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [scriptureRequest]);
   const setLibrarySearchQuery = useCallback((nextValue: string | ((previousValue: string) => string)) => {
     setLibrarySearchQueries((current) => updateLibrarySearchQuery(current, libraryTab, nextValue));
   }, [libraryTab]);

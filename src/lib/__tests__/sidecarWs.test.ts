@@ -59,7 +59,8 @@ describe("sidecar websocket dispatch", () => {
     expect(useTranscriptionStore.getState().themes).toEqual(["GRACE"]);
     expect(useTranscriptionStore.getState().timeline[0]?.text).toBe("For God so loved the world.");
     expect(useSuggestionStore.getState().cards).toHaveLength(1);
-    expect(useSuggestionStore.getState().cards[0]?.reference).toEqual({ book: "John", chapter: 3, verse: 16 });
+    // verseEnd is null for a single verse (SS-081 reads SS-080's verse_end).
+    expect(useSuggestionStore.getState().cards[0]?.reference).toEqual({ book: "John", chapter: 3, verse: 16, verseEnd: null });
     expect(useSuggestionStore.getState().cards[0]?.themes).toEqual(["GRACE"]);
   });
 

@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { centreVerseRow } from "../../../lib/centreVerseRow";
 import { matchScriptureReferenceIncremental } from "../../../lib/scriptureSearch";
 import { setActiveBibleVersion } from "../../../lib/sidecarClient";
 import { useConfigStore } from "../../../stores/configStore";
+import { useScriptureNavigatorStore } from "../../../stores/scriptureNavigatorStore";
 import type { BibleBook, BibleBookPayload, BibleImportResult, BibleVerse, BibleVersionEntry, LocalBibleEntry, ScriptureSearchMode, SearchableLibraryTabProps } from "../types";
-import { slideActionButtonStyle } from "../styles";
 import { PaneEmpty } from "../shared";
+import { slideActionButtonStyle } from "../styles";
 import { isTauriRuntime, normalizeSearch } from "../utils";
 import { fetchBibleJson, referenceLabel, toProjectorSlide } from "./bibleApi";
 import { ScriptureCellButton, ScripturePane } from "./ScripturePane";
@@ -29,6 +31,9 @@ export function ScripturesTab({
   const defaultBibleVersion = useConfigStore((state) => state.bibleVersion);
   const configuredVersions = useConfigStore((state) => state.bibleVersions);
   const setDefaultBibleVersion = useConfigStore((state) => state.setBibleVersion);
+  // SS-081: one rule for the whole app — the deck reads the same setting.
+  const slideClickAction = useConfigStore((state) => state.slideClickAction);
+  const setSlideClickAction = useConfigStore((state) => state.setSlideClickAction);
   const setBibleVersions = useConfigStore((state) => state.setBibleVersions);
   const [versions, setVersions] = useState<BibleVersionEntry[]>([]);
   const [books, setBooks] = useState<BibleBook[]>([]);
@@ -38,7 +43,6 @@ export function ScripturesTab({
   const [selectedChapter, setSelectedChapter] = useState<number | null>(null);
   const [selectedVerse, setSelectedVerse] = useState<number | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
-  const [scriptureClickAction, setScriptureClickAction] = useState<"preview" | "live">("live");
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -48,6 +52,32 @@ export function ScripturesTab({
   // payload finishes loading — otherwise loadBook's "default to chapter 1" reset wins the race.
   const pendingReferenceRef = useRef<{ book: string; chapter: number; verse: number | null } | null>(null);
   const verseRowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  // SS-081: the span a range card asked for, so every verse in it is marked
+  // and not only the one that goes on air.
+  const [highlightRange, setHighlightRange] = useState<{ start: number; end: number } | null>(null);
+  // SS-081: set when the verse on air has no counterpart in the version the
+  // operator just picked (versification differences). Shown in the Verse
+  // column; the old version stays on air.
+  const [versionNote, setVersionNote] = useState<string | null>(null);
+  // What a version switch has to put back once the new version's book loads:
+  // whether the reference was live, so it can be re-sent in the new version
+  // rather than silently only changing what is on screen.
+  const versionSwitchRef = useRef<{ wasLive: boolean } | null>(null);
+  // Mirrors selectedBook for loadCatalog, which must not list it as a
+  // dependency: doing so would reload the whole catalog on every book change.
+  const selectedBookRef = useRef<string | null>(null);
+  // Held in a ref so loadBook can preview/send after a version switch without
+  // listing these in its deps: the parent re-creates them on every render, and
+  // depending on them would refetch the whole book each time.
+  const slideHandlersRef = useRef({ onPreviewSlide, onSendLive });
+  useEffect(() => {
+    slideHandlersRef.current = { onPreviewSlide, onSendLive };
+  }, [onPreviewSlide, onSendLive]);
+  useEffect(() => {
+    selectedBookRef.current = selectedBook;
+  }, [selectedBook]);
+  const navigationRequest = useScriptureNavigatorStore((state) => state.request);
+  const clearNavigationRequest = useScriptureNavigatorStore((state) => state.clearRequest);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -81,7 +111,6 @@ export function ScripturesTab({
   const selectedDisplayName = selectedBible?.name || selectedBible?.abbreviation || defaultBibleVersion;
   const activeBookPayload = selectedBook && selectedBible?.available ? bookPayload : null;
   const selectedChapterData = activeBookPayload?.chapters.find((chapter) => chapter.number === selectedChapter) ?? null;
-  const selectedVerseData = selectedChapterData?.verses.find((verse) => verse.verse === selectedVerse) ?? null;
   const resolvedSearchReference = useMemo(
     () => (searchMode === "reference" ? matchScriptureReferenceIncremental(searchQuery, books.map((entry) => entry.name)) : null),
     [searchMode, searchQuery, books],
@@ -212,7 +241,12 @@ export function ScripturesTab({
     }
 
     const bookName = activeBookPayload.book.name;
-    const verses = selectedVerseData ? [selectedVerseData] : selectedChapterData?.verses ?? [];
+    // SS-081: the whole chapter stays listed once a verse is picked. It used to
+    // collapse to the single selected verse, which left nothing to centre the
+    // selection in and nothing for the arrow keys to move through — an operator
+    // following a reading had to go back up to the chapter to see the next
+    // verse. The selection is shown by highlighting instead.
+    const verses = selectedChapterData?.verses ?? [];
     return verses.map((verse) => ({ book: bookName, chapter: selectedChapter ?? selectedChapterData?.number ?? 1, verse }));
   }, [
     activeBookPayload,
@@ -220,18 +254,47 @@ export function ScripturesTab({
     selectedChapter,
     selectedChapterData?.number,
     selectedChapterData?.verses,
-    selectedVerseData,
     textSearchQuery,
     wholeBibleResults,
   ]);
 
-  // Scroll the resolved verse into view once its row exists, e.g. after a reference search.
+  // SS-081: a suggestion card or a transcript chip asking for a reference.
+  // Uses the same pendingReferenceRef hand-off as the reference search above:
+  // when the book changes its payload is not loaded yet, so the chapter and
+  // verse are queued for loadBook rather than raced against its "default to
+  // chapter 1" reset.
+  useEffect(() => {
+    if (!navigationRequest || !selectedBible?.available) {
+      return;
+    }
+
+    const { book, chapter, verse, verseEnd } = navigationRequest;
+    const timeoutId = window.setTimeout(() => {
+      setHighlightRange(verseEnd != null ? { start: verse, end: verseEnd } : null);
+
+      if (selectedBook !== book) {
+        pendingReferenceRef.current = { book, chapter, verse };
+        setSelectedBook(book);
+      } else {
+        if (chapter !== selectedChapter) {
+          setSelectedChapter(chapter);
+        }
+        setSelectedVerse(verse);
+      }
+      clearNavigationRequest();
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [clearNavigationRequest, navigationRequest, selectedBible?.available, selectedBook, selectedChapter]);
+
+  // Scroll the resolved verse into view once its row exists, e.g. after a
+  // reference search or a card being opened. Centred, and skipped when the row
+  // is already comfortably on screen — see centreVerseRow.
   useEffect(() => {
     if (selectedVerse == null) {
       return;
     }
-    const row = verseRowRefs.current.get(selectedVerse);
-    row?.scrollIntoView({ block: "center" });
+    centreVerseRow(verseRowRefs.current.get(selectedVerse));
   }, [selectedVerse, displayedVerseRows]);
 
   const loadCatalog = useCallback(
@@ -267,10 +330,21 @@ export function ScripturesTab({
         setDefaultBibleVersion(nextVersion);
         const bookData = await fetchBibleJson<{ books: BibleBook[] }>(`/api/bible/books?version=${encodeURIComponent(nextVersion)}`);
         setBooks(bookData.books);
-        setSelectedBook(null);
-        setSelectedChapter(null);
-        setSelectedVerse(null);
-        setBookPayload(null);
+        // SS-081: picking a version writes it to the config store, which
+        // recreates this callback and re-runs it — so a plain clear here wiped
+        // the reference the version switch had just carried over, a few
+        // hundred milliseconds after it appeared. The hand-off itself has
+        // already been consumed by then, so the test is whether the book still
+        // exists in the version now loaded: if it does, the operator keeps
+        // their place, and the loadBook effect fills in the new text.
+        const keepsPlace = selectedBookRef.current != null
+          && bookData.books.some((book) => book.name === selectedBookRef.current);
+        if (!keepsPlace) {
+          setSelectedBook(null);
+          setSelectedChapter(null);
+          setSelectedVerse(null);
+          setBookPayload(null);
+        }
       } catch (err) {
         setVersions([]);
         setSelectedBibleId(null);
@@ -364,9 +438,35 @@ export function ScripturesTab({
         if (pending && pending.book === bookName) {
           pendingReferenceRef.current = null;
           const matchedChapter = payload.chapters.find((chapter) => chapter.number === pending.chapter);
-          const verseExists = pending.verse != null && matchedChapter?.verses.some((verse) => verse.verse === pending.verse);
+          const matchedVerse = pending.verse != null
+            ? matchedChapter?.verses.find((verse) => verse.verse === pending.verse)
+            : undefined;
+          const verseExists = matchedVerse != null;
           setSelectedChapter(matchedChapter?.number ?? payload.chapters[0]?.number ?? null);
           setSelectedVerse(verseExists ? pending.verse : null);
+
+          // SS-081: a version switch carries the reference across rather than
+          // only changing what is listed. The operator chose the version, so
+          // nothing asks them to confirm it — but a verse that does not exist
+          // in the new translation (versification differences) must not take
+          // the old one off air, so in that case only a note changes.
+          const versionSwitch = versionSwitchRef.current;
+          versionSwitchRef.current = null;
+          if (versionSwitch) {
+            if (verseExists && matchedChapter) {
+              setVersionNote(null);
+              const slide = toProjectorSlide(payload.book.name, matchedChapter.number, matchedVerse, payload.version || selectedVersion);
+              setSelectedReference(referenceLabel(slide));
+              slideHandlersRef.current.onPreviewSlide(slide);
+              if (versionSwitch.wasLive) {
+                slideHandlersRef.current.onSendLive(slide);
+              }
+            } else {
+              setVersionNote(
+                `${bookName} ${pending.chapter}:${pending.verse} is not in ${selectedVersion}. The previous version is still live.`,
+              );
+            }
+          }
         } else {
           pendingReferenceRef.current = null;
           setSelectedChapter(payload.chapters[0]?.number ?? null);
@@ -393,19 +493,49 @@ export function ScripturesTab({
 
     setSelectedBibleId(bible.id);
     setDefaultBibleVersion(bible.abbreviation);
-    setSelectedBook(null);
-    setSelectedChapter(null);
-    setSelectedVerse(null);
-    setBookPayload(null);
+    // The operator's choice is already remembered for references opened later:
+    // setDefaultBibleVersion above feeds `defaultBibleVersion`, which is what
+    // `selectedBible` falls back to. No second copy of that state here.
+    setVersionNote(null);
+
+    // SS-081: switching version used to throw away the operator's place, which
+    // made comparing a verse across translations a matter of navigating back to
+    // it by hand. If a reference is open, keep it: the loadBook effect already
+    // re-runs on a version change, so queueing the chapter and verse is enough
+    // for it to come back in the new version.
+    const openReference = selectedBook && selectedChapter != null && selectedVerse != null
+      ? { book: selectedBook, chapter: selectedChapter, verse: selectedVerse }
+      : null;
+
+    if (openReference) {
+      const openVerse = selectedChapterData?.verses.find((verse) => verse.verse === selectedVerse);
+      const openLabel = openVerse
+        ? referenceLabel(toProjectorSlide(openReference.book, openReference.chapter, openVerse, selectedDisplayName))
+        : null;
+      pendingReferenceRef.current = openReference;
+      versionSwitchRef.current = { wasLive: openLabel != null && openLabel === liveReference };
+    } else {
+      versionSwitchRef.current = null;
+      setSelectedBook(null);
+      setSelectedChapter(null);
+      setSelectedVerse(null);
+      setBookPayload(null);
+    }
 
     fetchBibleJson<{ books: BibleBook[] }>(`/api/bible/books?version=${encodeURIComponent(bible.abbreviation)}`)
       .then((payload) => {
         setBooks(payload.books);
-        setSelectedBook(null);
+        // Only drop the selection when there was no reference to keep —
+        // clearing it here would undo the hand-off set up above.
+        if (!openReference) {
+          setSelectedBook(null);
+        }
       })
       .catch(() => {
         setBooks([]);
         setSelectedBook(null);
+        pendingReferenceRef.current = null;
+        versionSwitchRef.current = null;
         setLoadError("Could not load Bible metadata.");
       });
   };
@@ -452,58 +582,136 @@ export function ScripturesTab({
     [loadCatalog],
   );
 
-  const handleTextClick = (book: string, chapter: number, verse: BibleVerse) => {
+  /**
+   * SS-081: a verse row behaves exactly like a suggestion card — one click
+   * previews, two send it live.
+   *
+   * This replaces a "Preview First / Live" toggle that defaulted to Live, so a
+   * single click put a verse on air. Two rules for the same gesture in one
+   * workspace is one too many, and the riskier of the two was the default.
+   */
+  const selectVerse = (book: string, chapter: number, verse: BibleVerse) => {
     const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
     setSelectedReference(referenceLabel(slide));
+    setSelectedVerse(verse.verse);
     onSelectedScriptureChange?.(slide);
-    if (scriptureClickAction === "preview") {
-      onPreviewSlide(slide);
-    } else {
+    return slide;
+  };
+
+  const handleTextClick = (book: string, chapter: number, verse: BibleVerse) => {
+    const slide = selectVerse(book, chapter, verse);
+    if (slideClickAction === "live") {
       onSendLive(slide);
+      return;
     }
+    onPreviewSlide(slide);
   };
 
   const handleTextDoubleClick = (book: string, chapter: number, verse: BibleVerse) => {
-    if (scriptureClickAction === "live") {
-      return;
-    }
-    const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
-    setSelectedReference(referenceLabel(slide));
-    onSelectedScriptureChange?.(slide);
-    onSendLive(slide);
+    onSendLive(selectVerse(book, chapter, verse));
   };
 
   const handleTextKeyDown = (event: React.KeyboardEvent, book: string, chapter: number, verse: BibleVerse) => {
-    if (event.key !== "Enter") {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onSendLive(selectVerse(book, chapter, verse));
       return;
     }
 
-    event.preventDefault();
-    const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
-    setSelectedReference(referenceLabel(slide));
-    onSelectedScriptureChange?.(slide);
-    if (scriptureClickAction === "preview") {
-      onPreviewSlide(slide);
-    } else {
-      onSendLive(slide);
+    // SS-081: up and down move the preview selection. These are handled on the
+    // verse row rather than on the document, which is what scopes them to the
+    // panel: the operator typing in the transcript inject box never has an
+    // arrow key taken from them, because the event never starts in a row.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
     }
+    event.preventDefault();
+
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const index = displayedVerseRows.findIndex(
+      (row) => row.chapter === chapter && row.verse.verse === verse.verse,
+    );
+    const target = index === -1 ? undefined : displayedVerseRows[index + step];
+    if (!target) {
+      return; // Top or bottom of the list: stay put rather than wrapping.
+    }
+
+    onPreviewSlide(selectVerse(target.book, target.chapter, target.verse));
+    // Focus follows the selection so the next arrow key continues from here.
+    // Safe to move it: this only runs because focus was already in a row.
+    verseRowRefs.current.get(target.verse.verse)?.focus();
   };
 
+  /**
+   * SS-081: step the live verse through the chapter, and across chapters.
+   *
+   * This used to wrap with a modulo, so NEXT on the last verse of a chapter
+   * jumped back to its first — which is never what a preacher reading
+   * straight through wants. It now carries on into the next chapter, and PREV
+   * into the last verse of the previous one. At either end of the *book* it
+   * stops rather than rolling into a neighbouring book: the operator asked to
+   * read on, not to change book, and silently landing in Judges while the
+   * header still says Joshua is worse than nothing happening.
+   *
+   * A range card needs no special handling here. Its verses are ordinary
+   * consecutive verses, so stepping walks the range and then continues past
+   * it, which is the behaviour asked for.
+   */
   const navigateVerses = useCallback(
     (direction: -1 | 1) => {
-      const verses = selectedChapterData?.verses ?? [];
-      if (!activeBookPayload || !selectedChapter || verses.length === 0) return;
+      if (!activeBookPayload || selectedChapter == null) return;
 
-      const currentIndex = verses.findIndex(
+      const chapters = activeBookPayload.chapters;
+      const chapterIndex = chapters.findIndex((chapter) => chapter.number === selectedChapter);
+      if (chapterIndex === -1) return;
+
+      const verses = chapters[chapterIndex].verses ?? [];
+      if (verses.length === 0) return;
+
+      const go = (targetChapterIndex: number, targetVerseIndex: number) => {
+        const chapter = chapters[targetChapterIndex];
+        const verse = chapter.verses[targetVerseIndex];
+        if (!verse) return;
+        // Setting the selection as well as sending live is what keeps the
+        // centred scroll following along, so the operator can see what is
+        // coming up next rather than only what is on air.
+        if (chapter.number !== selectedChapter) {
+          setSelectedChapter(chapter.number);
+        }
+        setSelectedVerse(verse.verse);
+        const slide = toProjectorSlide(activeBookPayload.book.name, chapter.number, verse, selectedDisplayName);
+        setSelectedReference(referenceLabel(slide));
+        onPreviewSlide(slide);
+        onSendLive(slide);
+      };
+
+      // Prefer where the operator actually is: what is on air, else what is
+      // selected. With neither, stepping starts at the top of the chapter.
+      const liveIndex = verses.findIndex(
         (verse) => referenceLabel(toProjectorSlide(activeBookPayload.book.name, selectedChapter, verse, selectedDisplayName)) === liveReference,
       );
-      const nextIndex = (currentIndex + direction + verses.length) % verses.length;
-      const nextVerse = verses[nextIndex];
-      const nextSlide = toProjectorSlide(activeBookPayload.book.name, selectedChapter, nextVerse, selectedDisplayName);
-      onPreviewSlide(nextSlide);
-      onSendLive(nextSlide);
+      const selectedIndex = selectedVerse != null ? verses.findIndex((verse) => verse.verse === selectedVerse) : -1;
+      const currentIndex = liveIndex !== -1 ? liveIndex : selectedIndex;
+      if (currentIndex === -1) {
+        go(chapterIndex, 0);
+        return;
+      }
+
+      const nextIndex = currentIndex + direction;
+      if (nextIndex >= 0 && nextIndex < verses.length) {
+        go(chapterIndex, nextIndex);
+        return;
+      }
+
+      const nextChapterIndex = chapterIndex + direction;
+      if (nextChapterIndex < 0 || nextChapterIndex >= chapters.length) {
+        return; // First or last chapter of the book: stop here.
+      }
+      const nextChapterVerses = chapters[nextChapterIndex].verses ?? [];
+      if (nextChapterVerses.length === 0) return;
+      go(nextChapterIndex, direction === 1 ? 0 : nextChapterVerses.length - 1);
     },
-    [activeBookPayload, liveReference, onPreviewSlide, onSendLive, selectedChapter, selectedChapterData?.verses, selectedDisplayName],
+    [activeBookPayload, liveReference, onPreviewSlide, onSendLive, selectedChapter, selectedDisplayName, selectedVerse],
   );
 
   useEffect(() => {
@@ -684,26 +892,51 @@ export function ScripturesTab({
             <div role="group" aria-label="Scripture click action" style={{ display: "flex", overflow: "hidden", borderRadius: "var(--radius-sm)" }}>
               <button
                 type="button"
-                aria-pressed={scriptureClickAction === "preview"}
-                onClick={() => setScriptureClickAction("preview")}
-                style={slideActionButtonStyle(scriptureClickAction === "preview")}
+                aria-pressed={slideClickAction === "preview"}
+                onClick={() => setSlideClickAction("preview")}
+                style={slideActionButtonStyle(slideClickAction === "preview")}
               >
                 Preview First
               </button>
               <button
                 type="button"
-                aria-pressed={scriptureClickAction === "live"}
-                onClick={() => setScriptureClickAction("live")}
-                style={slideActionButtonStyle(scriptureClickAction === "live")}
+                aria-pressed={slideClickAction === "live"}
+                onClick={() => setSlideClickAction("live")}
+                style={slideActionButtonStyle(slideClickAction === "live", "live")}
+                title="One click sends the verse straight to the screen"
               >
                 Live
               </button>
             </div>
           }
         >
+          {versionNote && (
+            <div
+              role="status"
+              style={{
+                margin: "var(--space-2)",
+                padding: "8px 10px",
+                borderRadius: "var(--radius-sm)",
+                background: "var(--bg-elevated)",
+                borderLeft: "2px solid var(--color-warning, var(--color-primary))",
+                color: "var(--fg-muted)",
+                fontSize: "var(--text-xs)",
+              }}
+            >
+              {versionNote}
+            </div>
+          )}
           {displayedVerseRows.map(({ book, chapter, verse }) => {
             const slide = toProjectorSlide(book, chapter, verse, selectedDisplayName);
             const label = referenceLabel(slide);
+            // SS-081: every verse of a range card's span is banded, so the
+            // operator can see how far the passage runs. Scoped to the chapter
+            // the range belongs to, so moving away and back is not confusing.
+            const inHighlightRange =
+              highlightRange != null
+              && chapter === selectedChapter
+              && verse.verse >= highlightRange.start
+              && verse.verse <= highlightRange.end;
 
             return (
               <div key={`${book}-${chapter}-${verse.verse}`} style={{ position: "relative" }}>
@@ -728,7 +961,9 @@ export function ScripturesTab({
                   padding: "8px 12px",
                   background: selectedReference === label || (selectedReference === null && (liveReference === label || previewReference === label))
                     ? "var(--color-primary-muted)"
-                    : "transparent",
+                    : inHighlightRange
+                      ? "var(--bg-elevated)"
+                      : "transparent",
                   border: "none",
                   borderLeft:
                     selectedReference === label

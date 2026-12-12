@@ -1,7 +1,36 @@
 import type { SuggestionCard } from "../../types/state";
 
+/**
+ * The card's identity: always the single verse that goes on air.
+ *
+ * Preview and live highlighting compare this against the slide's own label, so
+ * it must stay the first verse even for a range card — a range card sends only
+ * its first verse live, and a title that read "Luke 6:13-24" here would stop
+ * the card from ever showing as live. The displayed title is rangeLabel.
+ */
 export function referenceLabel(card: SuggestionCard) {
   return `${card.reference.book} ${card.reference.chapter}:${card.reference.verse}`;
+}
+
+/**
+ * SS-081: what the card shows as its title — "Luke 6:13–24" for a range.
+ *
+ * SS-080 reports the end verse of a passage the preacher named as a range. The
+ * deck showed only the first verse, so a card for a twelve-verse passage was
+ * indistinguishable from a card for one verse.
+ */
+export function rangeLabel(card: SuggestionCard) {
+  const { book, chapter, verse, verseEnd } = card.reference;
+  if (verseEnd != null && verseEnd > verse) {
+    return `${book} ${chapter}:${verse}\u2013${verseEnd}`;
+  }
+  return `${book} ${chapter}:${verse}`;
+}
+
+/** How many verses of a range card are not shown in its body; 0 for a verse. */
+export function rangeExtraCount(card: SuggestionCard) {
+  const { verse, verseEnd } = card.reference;
+  return verseEnd != null && verseEnd > verse ? verseEnd - verse : 0;
 }
 
 export function confidenceTone(confidence: number) {

@@ -6,6 +6,13 @@ export interface ScriptureReference {
   book: string;
   chapter: number;
   verse: number;
+  /**
+   * SS-081: last verse of a range ("Luke 6:13-24"), absent or null for a
+   * single verse. The card shows the range, opening it highlights the whole
+   * span, and only the *first* verse goes on air — twelve verses do not fit
+   * on a slide.
+   */
+  verseEnd?: number | null;
 }
 
 /** Which pipeline stage produced a suggestion (1=Trie … 4=Neural). */

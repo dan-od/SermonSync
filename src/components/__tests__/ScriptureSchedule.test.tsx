@@ -68,9 +68,8 @@ describe("scripture scheduling", () => {
     }
     expect(verseRow()).not.toBeUndefined();
     expect(container.querySelector('button[aria-label^="Add John"]')).toBeNull();
-    const previewFirst = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === "Preview First");
-    await act(async () => previewFirst!.click());
+    // SS-081: a single click previews, with no "Preview First" toggle to set
+    // first — the rule a suggestion card already uses.
     await act(async () => verseRow()!.click());
 
     expect(onSelectedScriptureChange).toHaveBeenCalledWith({

@@ -1,6 +1,7 @@
 export { useAudioStore } from "./audioStore";
 export { useConfigStore } from "./configStore";
 export { useProjectorStore } from "./projectorStore";
+export { useScriptureNavigatorStore } from "./scriptureNavigatorStore";
 export { useSessionStore } from "./sessionStore";
 export { useSongStore } from "./songStore";
 export { useSuggestionStore } from "./suggestionStore";

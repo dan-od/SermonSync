@@ -3,6 +3,8 @@ import type { KeyboardEvent } from "react";
 
 import { seekTestFeed } from "../lib/sidecarClient";
 import { clampTime, isEditableTarget, seekStepForKey } from "../lib/testFeedSeek";
+import { parseCanonicalReference, segmentTranscriptText } from "../lib/transcriptSegments";
+import { useScriptureNavigatorStore } from "../stores/scriptureNavigatorStore";
 import { useTestFeedStore } from "../stores/testFeedStore";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 import type { TranscriptItem } from "./desktop/uiTypes";
@@ -13,11 +15,70 @@ interface TranscriptTimelinePanelProps {
   onAddManualTranscript: (text: string) => void;
 }
 
+/**
+ * SS-081: one transcript line, with a chip wherever Stage 0 named a verse.
+ *
+ * The chip shows SS-080's canonical form ("Luke 11:1") in place of the words as
+ * heard ("Luke 11-1"), because that is the reference the operator is looking
+ * for. The raw wording stays on hover: the transcript is a record of what was
+ * said, and quietly rewriting it would hide a mishearing rather than show it.
+ */
+function TranscriptLine({
+  item,
+  onOpenReference,
+}: {
+  item: TranscriptItem;
+  onOpenReference: (reference: { book: string; chapter: number; verse: number; verseEnd?: number | null }) => void;
+}) {
+  const segments = segmentTranscriptText(item.text, item.references);
+
+  return (
+    <span>
+      {segments.map((segment, index) => {
+        if (segment.kind === "text") {
+          return <span key={index}>{segment.value}</span>;
+        }
+
+        const parsed = parseCanonicalReference(segment.span.reference);
+        if (!parsed) {
+          // Nothing to open: show the canonical text without pretending it is
+          // a control.
+          return <span key={index}>{segment.span.reference}</span>;
+        }
+
+        return (
+          <button
+            key={index}
+            type="button"
+            title={`Heard as "${segment.value}"`}
+            onClick={() => onOpenReference(parsed)}
+            style={{
+              font: "inherit",
+              margin: "0 2px",
+              padding: "0 4px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--color-primary)",
+              background: "var(--color-primary-muted)",
+              color: "var(--fg-base)",
+              cursor: "pointer",
+            }}
+          >
+            {segment.span.reference}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
 export function TranscriptTimelinePanel({
   items,
   onAddManualTranscript,
 }: TranscriptTimelinePanelProps) {
   const interimText = useTranscriptionStore((state) => state.latestPartial);
+  // SS-081: a chip opens its reference in the Scriptures panel, exactly as a
+  // suggestion card does.
+  const openReference = useScriptureNavigatorStore((state) => state.openReference);
   const [manualText, setManualText] = useState("");
   const displayedItems = items;
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -211,7 +272,7 @@ export function TranscriptTimelinePanel({
             <div style={{ fontFamily: "var(--font-mono)", fontSize: "11px", lineHeight: 1.34, color: "var(--fg-base)" }}>
               <span style={{ color: "var(--fg-subtle)" }}>{item.timestamp} </span>
               <strong style={{ color: "var(--color-primary)" }}>[SPEECH]</strong>{" "}
-              <span>{item.text}</span>
+              <TranscriptLine item={item} onOpenReference={openReference} />
             </div>
           </div>
         ))}

@@ -13,6 +13,7 @@ import type {
   TranscriptionEvent,
   TranscriptionState,
   TranscriptItem,
+  TranscriptReferenceSpan,
 } from "../types/state";
 
 const MAX_EVENTS = 100;
@@ -22,6 +23,33 @@ const MAX_TIMELINE_ITEMS = 20;
 // sentence, so ingestSentence can replace them instead of duplicating a row
 // for the same speech once punctuation/silence finalizes it.
 let pendingFragmentIds: string[] = [];
+/**
+ * SS-081: references found in the fragments that a sentence will replace.
+ *
+ * ingestSentence removes those fragment items and puts one sentence item in
+ * their place. Stage 0 reports its spans per final, so without carrying them
+ * the reference chips would appear for a second and then vanish as the sentence
+ * arrived — which reads as a bug rather than as assembly. They are re-anchored
+ * against the sentence text by looking for the raw wording again, since the
+ * fragment offsets mean nothing once the text has been rejoined.
+ */
+let pendingFragmentReferences: TranscriptReferenceSpan[] = [];
+
+/** Re-anchor carried spans against `text`, dropping any that are not in it. */
+function reanchorReferences(text: string, spans: TranscriptReferenceSpan[]): TranscriptReferenceSpan[] {
+  const anchored: TranscriptReferenceSpan[] = [];
+  let searchFrom = 0;
+  for (const span of spans) {
+    if (!span.raw) continue;
+    const start = text.indexOf(span.raw, searchFrom);
+    if (start === -1) continue;
+    anchored.push({ ...span, start, end: start + span.raw.length });
+    // Carry on past this one so a reference repeated in the sentence does not
+    // anchor twice to the same place.
+    searchFrom = start + span.raw.length;
+  }
+  return anchored;
+}
 
 interface TranscriptionStore extends TranscriptionState {
   seedTimeline: (items: TranscriptItem[]) => void;
@@ -100,6 +128,18 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
       let nextTimeline = s.timeline;
       if (event.is_final && event.text.trim()) {
         pendingFragmentIds.push(mapped.id);
+        // SS-081: SS-080 reports where in this final each reference was said.
+        // The raw wording is captured here, while the offsets still refer to
+        // this text, so it survives sentence assembly.
+        const references = (event.references ?? [])
+          .map((ref) => ({
+            reference: ref.reference,
+            raw: event.text.slice(ref.start, ref.end),
+            start: ref.start,
+            end: ref.end,
+          }))
+          .filter((ref) => ref.raw.length > 0);
+        pendingFragmentReferences.push(...references);
         nextTimeline = clampTimeline([
           {
             id: mapped.id,
@@ -107,6 +147,7 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
             speaker: "Resident Minister",
             text: event.text,
             matches: [],
+            references,
           },
           ...s.timeline,
         ]);
@@ -122,6 +163,8 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
     set((s) => {
       const fragmentIds = new Set(pendingFragmentIds);
       pendingFragmentIds = [];
+      const carriedReferences = pendingFragmentReferences;
+      pendingFragmentReferences = [];
       const baseTimeline = fragmentIds.size > 0 ? s.timeline.filter((item) => !fragmentIds.has(item.id)) : s.timeline;
 
       const nextItem: TranscriptItem = {
@@ -130,6 +173,7 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
         speaker: "Resident Minister",
         text: event.text,
         matches,
+        references: reanchorReferences(event.text, carriedReferences),
       };
 
       const sentenceEvent: TranscriptionEvent = {
@@ -154,11 +198,13 @@ export const useTranscriptionStore = create<TranscriptionStore>((set) => ({
 
   clear: () => {
     pendingFragmentIds = [];
+    pendingFragmentReferences = [];
     set({ events: [], timeline: [], latestPartial: "", contextWindow: [] });
   },
 
   reset: () => {
     pendingFragmentIds = [];
+    pendingFragmentReferences = [];
     set({ ...initialState });
   },
 }));

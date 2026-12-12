@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { invoke } from "@tauri-apps/api/core";
 
-import type { BibleVersionSummary, ModelProviderId, SystemConfig, UiTheme } from "../types/state";
+import type { BibleVersionSummary, ModelProviderId, SlideClickAction, SystemConfig, UiTheme } from "../types/state";
 import { getBrowserStorage } from "./persistStorage";
 
 interface ConfigStore extends SystemConfig {
@@ -17,6 +17,7 @@ interface ConfigStore extends SystemConfig {
   setBibleVersion: (version: string) => void;
   setBibleVersions: (versions: BibleVersionSummary[]) => void;
   setTheme: (theme: UiTheme) => void;
+  setSlideClickAction: (action: SlideClickAction) => void;
   toggleTheme: () => void;
   setGroq: (apiKey: string | null, enabled: boolean) => Promise<void>;
   setModelProviderKey: (provider: Exclude<ModelProviderId, "groq">, apiKey: string | null) => Promise<void>;
@@ -32,6 +33,9 @@ const initialState: SystemConfig = {
   bibleVersion: "ENGLISHNKJ",
   bibleVersions: [],
   theme: "dark",
+  // Preview first by default: sending to the screen should take a deliberate
+  // second action unless the operator has asked for one-click live.
+  slideClickAction: "preview",
   groqApiKey: null,
   groqEnabled: false,
   modelProviderKeys: {},
@@ -50,6 +54,8 @@ export const useConfigStore = create<ConfigStore>()(
       setBibleVersions: (bibleVersions) => set({ bibleVersions }),
 
       setTheme: (theme) => set({ theme }),
+
+      setSlideClickAction: (slideClickAction) => set({ slideClickAction }),
 
       toggleTheme: () =>
         set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
@@ -131,6 +137,7 @@ export const useConfigStore = create<ConfigStore>()(
         bibleVersion: state.bibleVersion,
         bibleVersions: state.bibleVersions,
         theme: state.theme,
+        slideClickAction: state.slideClickAction,
         groqEnabled: state.groqEnabled,
         defaultModelProvider: state.defaultModelProvider,
       }),

@@ -1,5 +1,6 @@
 import type { SuggestionCard } from "../../types/state";
-import { confidenceTone, referenceLabel } from "./suggestionDeckUtils";
+import { useConfigStore } from "../../stores/configStore";
+import { confidenceTone, rangeExtraCount, rangeLabel, referenceLabel } from "./suggestionDeckUtils";
 
 export function SuggestionCardView({
   card,
@@ -19,6 +20,12 @@ export function SuggestionCardView({
   onDismiss: (card: SuggestionCard) => void;
 }) {
   const label = referenceLabel(card);
+  // The title shows the whole passage; `label` stays the verse that goes live.
+  const title = rangeLabel(card);
+  const extraVerses = rangeExtraCount(card);
+  // SS-081: the same setting the scripture panel's Preview First / Live toggle
+  // writes, so a click means the same thing on a card as on a verse row.
+  const slideClickAction = useConfigStore((state) => state.slideClickAction);
   const confidencePercent = Math.round(card.confidence * 100);
   const confidenceColor = confidenceTone(card.confidence);
   const isPreview = previewReference === label;
@@ -26,7 +33,7 @@ export function SuggestionCardView({
 
   return (
     <article
-      onClick={() => onPreview(card)}
+      onClick={() => (slideClickAction === "live" ? onSendLive(card) : onPreview(card))}
       onDoubleClick={() => onSendLive(card)}
       style={{
         position: "relative",
@@ -43,7 +50,7 @@ export function SuggestionCardView({
       className="ss-suggestion-enter"
     >
       <div style={{ marginBottom: "6px", minWidth: 0, color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif", overflowWrap: "break-word" }}>
-        {label}
+        {title}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "6px", marginBottom: "6px", minWidth: 0 }}>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px", minWidth: 0 }}>
@@ -167,6 +174,11 @@ export function SuggestionCardView({
         }}
       >
         {card.text}
+        {extraVerses > 0 && (
+          <span style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)", fontSize: "10px", whiteSpace: "nowrap" }}>
+            {" "}+{extraVerses} more
+          </span>
+        )}
       </div>
     </article>
   );
@@ -180,6 +192,9 @@ export function ExitingSuggestionCard({
   previewReference: string | null;
 }) {
   const label = referenceLabel(card);
+  // The title shows the whole passage; `label` stays the verse that goes live.
+  const title = rangeLabel(card);
+  const extraVerses = rangeExtraCount(card);
   const confidencePercent = Math.round(card.confidence * 100);
   const confidenceColor = confidenceTone(card.confidence);
   const isPreview = previewReference === label;
@@ -199,7 +214,7 @@ export function ExitingSuggestionCard({
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", marginBottom: "6px" }}>
-        <div style={{ color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif" }}>{label}</div>
+        <div style={{ color: "var(--fg-base)", fontWeight: 800, fontSize: "14px", lineHeight: 1.1, fontFamily: "Georgia, serif" }}>{title}</div>
         <span style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)", fontSize: "9px", whiteSpace: "nowrap" }}>
           Confidence: <span style={{ color: confidenceColor, fontWeight: 700 }}>{confidencePercent}%</span>
         </span>
@@ -215,6 +230,11 @@ export function ExitingSuggestionCard({
         }}
       >
         {card.text}
+        {extraVerses > 0 && (
+          <span style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)", fontSize: "10px", whiteSpace: "nowrap" }}>
+            {" "}+{extraVerses} more
+          </span>
+        )}
       </div>
     </article>
   );

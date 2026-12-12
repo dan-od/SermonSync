@@ -66,6 +66,12 @@ export interface SidecarSuggestionResult {
   book: string;
   chapter: number;
   verse: number;
+  /**
+   * SS-080 sends this for a range ("Luke 6:13-24"); null for a single verse.
+   * It has been in the payload since spoken_matcher started clamping ranges —
+   * the UI simply never read it.
+   */
+  verse_end?: number | null;
   text: string;
   version: string;
   confidence: number;
