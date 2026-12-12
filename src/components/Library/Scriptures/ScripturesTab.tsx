@@ -59,6 +59,9 @@ export function ScripturesTab({
   // whether the reference was live, so it can be re-sent in the new version
   // rather than silently only changing what is on screen.
   const versionSwitchRef = useRef<{ wasLive: boolean } | null>(null);
+  // Mirrors selectedBook for loadCatalog, which must not list it as a
+  // dependency: doing so would reload the whole catalog on every book change.
+  const selectedBookRef = useRef<string | null>(null);
   // Held in a ref so loadBook can preview/send after a version switch without
   // listing these in its deps: the parent re-creates them on every render, and
   // depending on them would refetch the whole book each time.
@@ -66,6 +69,9 @@ export function ScripturesTab({
   useEffect(() => {
     slideHandlersRef.current = { onPreviewSlide, onSendLive };
   }, [onPreviewSlide, onSendLive]);
+  useEffect(() => {
+    selectedBookRef.current = selectedBook;
+  }, [selectedBook]);
   const navigationRequest = useScriptureNavigatorStore((state) => state.request);
   const clearNavigationRequest = useScriptureNavigatorStore((state) => state.clearRequest);
 
@@ -320,10 +326,21 @@ export function ScripturesTab({
         setDefaultBibleVersion(nextVersion);
         const bookData = await fetchBibleJson<{ books: BibleBook[] }>(`/api/bible/books?version=${encodeURIComponent(nextVersion)}`);
         setBooks(bookData.books);
-        setSelectedBook(null);
-        setSelectedChapter(null);
-        setSelectedVerse(null);
-        setBookPayload(null);
+        // SS-081: picking a version writes it to the config store, which
+        // recreates this callback and re-runs it — so a plain clear here wiped
+        // the reference the version switch had just carried over, a few
+        // hundred milliseconds after it appeared. The hand-off itself has
+        // already been consumed by then, so the test is whether the book still
+        // exists in the version now loaded: if it does, the operator keeps
+        // their place, and the loadBook effect fills in the new text.
+        const keepsPlace = selectedBookRef.current != null
+          && bookData.books.some((book) => book.name === selectedBookRef.current);
+        if (!keepsPlace) {
+          setSelectedBook(null);
+          setSelectedChapter(null);
+          setSelectedVerse(null);
+          setBookPayload(null);
+        }
       } catch (err) {
         setVersions([]);
         setSelectedBibleId(null);

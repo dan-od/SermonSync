@@ -290,6 +290,14 @@ describe("scripture navigator (SS-081)", () => {
     expect(sentLive).toHaveLength(2);
     expect(sentLive.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
     expect(sentLive.at(-1)?.version).toBe("SHORT");
+
+    // And the panel still shows the chapter. Picking a version writes it to
+    // the config store, which re-runs the catalog load; left unguarded that
+    // cleared the selection a moment after the switch carried it over, so the
+    // live send alone is not enough to prove the feature works.
+    await settle(4);
+    expect(verseRow("The same came to Jesus by night")).not.toBeUndefined();
+    expect(verseRow("There was a man of the Pharisees")).not.toBeUndefined();
   });
 
   it("keeps the old version live when the verse is missing, and says so", async () => {

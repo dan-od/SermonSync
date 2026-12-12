@@ -94,6 +94,24 @@ describe("transcript reference chip (SS-081)", () => {
     });
   });
 
+  it("does not hijack typing in the transcript inject box", () => {
+    // The arrow keys move the verse selection, but only from inside the
+    // scripture panel. An operator typing a correction into the transcript must
+    // keep their arrow keys.
+    render([item({})]);
+
+    const input = container.querySelector("input, textarea") as HTMLElement | null;
+    expect(input).not.toBeNull();
+
+    act(() => {
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // Nothing was opened in the scriptures panel by those presses.
+    expect(useScriptureNavigatorStore.getState().request).toBeNull();
+  });
+
   it("leaves a line with no references as plain text", () => {
     render([item({ text: "good morning everyone", references: [] })]);
 
