@@ -13,6 +13,7 @@ interface SessionStore extends SessionState {
   wsConnected: boolean;
   lastHealth: SidecarSystemStatusEvent["status"];
   lastLatencyMs: number;
+  lastSpeechToTextMs: number | null;
   uptimeSeconds: number;
   start: (unitId: string, unitName?: string) => void;
   pause: () => void;
@@ -43,6 +44,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
       wsConnected: false,
       lastHealth: "idle",
       lastLatencyMs: 0,
+      lastSpeechToTextMs: null,
       uptimeSeconds: 0,
 
       start: (unitId, unitName) => {
@@ -122,6 +124,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         set({
           lastHealth: payload.status,
           lastLatencyMs: payload.latency_ms,
+          lastSpeechToTextMs: payload.speech_to_text_ms ?? null,
           uptimeSeconds: payload.uptime_seconds,
         }),
 
@@ -133,6 +136,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
           wsConnected: false,
           lastHealth: "idle",
           lastLatencyMs: 0,
+          lastSpeechToTextMs: null,
           uptimeSeconds: 0,
         });
       },

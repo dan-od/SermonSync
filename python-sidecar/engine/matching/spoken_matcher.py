@@ -42,7 +42,7 @@ class SpokenReferenceMatcher:
         with self._lock:
             self._tracker.reset()
 
-    def _hydrate(self, ref: SpokenRef) -> dict | None:
+    def _hydrate(self, ref: SpokenRef, span: tuple[int, int] | None = None) -> dict | None:
         version = get_active_version()
         last = min(ref.verse_end or ref.verse, ref.verse + MAX_RANGE_VERSES - 1)
         verses = [
@@ -63,6 +63,10 @@ class SpokenReferenceMatcher:
             "confidence": ref.confidence,
             "stage": self.stage,
             "kind": ref.kind,
+            # SS-080: where this reference sits in the text that produced it,
+            # for SS-081 to mark up the transcript. None on the stateless
+            # path and when the reference began in an earlier fragment.
+            "text_span": list(span) if span else None,
         }
 
     def match(self, sentence: str, context: list[str] | None = None) -> list[dict]:
@@ -87,7 +91,10 @@ class SpokenReferenceMatcher:
         ts = time.time() if timestamp is None else timestamp
         with self._lock:
             refs = self._tracker.feed(text, ts, ts)
-        found = (self._hydrate(r) for r in refs)
+            # Spans are read under the same lock: _last_feed_range describes
+            # the call above and the next feed would overwrite it.
+            spans = [self._tracker.span_within_last_feed(r) for r in refs]
+        found = (self._hydrate(r, s) for r, s in zip(refs, spans))
         return [r for r in found if r is not None]
 
 

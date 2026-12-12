@@ -39,6 +39,19 @@ export interface SidecarTranscriptionEvent {
   confidence: number;
   language?: string;
   latency_ms?: number;
+  /**
+   * SS-080: scripture references Stage 0 found in this final, each with the
+   * canonical form ("Luke 6:13-14") and the character span it occupies in
+   * `text`. The raw transcript is never rewritten — the span is there so the
+   * UI can mark it up. Present only on finals that name a verse.
+   */
+  references?: TranscriptionReference[];
+}
+
+export interface TranscriptionReference {
+  reference: string;
+  start: number;
+  end: number;
 }
 
 export interface SidecarSentenceEvent {
@@ -88,6 +101,14 @@ export interface SidecarSystemStatusEvent {
   latency_age_ms?: number | null;
   latency_avg_ms: number;
   latency_peak_ms: number;
+  /**
+   * SS-080: speech end -> text on screen. `latency_ms` is measured from the
+   * *first* audio in the chunk, so it includes the whole chunk length; these
+   * start where the speaker stopped. Optional because an older sidecar does
+   * not send them.
+   */
+  speech_to_text_ms?: number | null;
+  speech_to_text_avg_ms?: number | null;
   status: "idle" | "stable" | "degraded" | "alert";
   alert: boolean;
   pipeline_stages_healthy: boolean[];

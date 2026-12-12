@@ -202,3 +202,113 @@ def test_tracker_window_never_splits_a_reference():
     for k in range(10):  # the window slides on long after
         assert tr.feed(f"above all things, part {k}", 15.0 + 2 * k, 16.0 + 2 * k) == []
     assert len(tr._segments) < 12
+
+
+# --------------------------------------------------------------------------
+# SS-080: reference shapes, ranges, and stale carry-over
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        # A hyphen straight after the chapter is the separator, not a range.
+        ("Luke 11-1", "Luke 11:1"),
+        ("Genesis 1-1 in the beginning", "Genesis 1:1"),
+        # "up to" / "up till" / "down to" are range words with an adverb.
+        ("Luke 6:13 up till 14", "Luke 6:13-14"),
+        ("Luke 6,13 Up till 14", "Luke 6:13-14"),
+        ("Philippians two five down to verse eleven", "Philippians 2:5-11"),
+        # Digits written straight onto a number word by the ASR.
+        ("Isaiah 373one he said the remnant", "Isaiah 37:31"),
+        # Shapes that already worked and must keep working.
+        ("John 3 16 for god so loved", "John 3:16"),
+        ("Revelation 5 12", "Revelation 5:12"),
+        ("Jeremiah eight 2022", "Jeremiah 8:20-22"),
+        ("Isaiah chapter nine from verse six to seven", "Isaiah 9:6-7"),
+    ],
+)
+def test_ss080_reference_shapes(text, want):
+    assert want in [r.reference for r in parse_references(text)]
+
+
+def test_ss080_impossible_reference_yields_nothing():
+    """Psalm 28 has 9 verses, so "Psalm 28-22" must not become a card.
+
+    The hyphen-as-separator rule makes this parse as 28:22; validity against
+    bible.db is what stops it, and no swapped reading (22:28) is supported by
+    context either.
+    """
+    assert parse_references("Psalm 28-22") == []
+
+
+def test_ss080_split_range_waits_for_its_end():
+    """A reference whose range word ends the chunk waits one chunk.
+
+    The eval captions split "chapter nine from verse six to" / "seven", and
+    emitting 9:6 straight away loses the range for good.
+    """
+    tracker = ReferenceTracker()
+    assert tracker.feed("The coming of Jesus, Isaiah", 704.0, 706.5) == []
+    assert tracker.feed("chapter nine from verse six to", 706.5, 707.7) == []
+    got = tracker.feed("seven. We must understand that", 707.7, 710.5)
+    assert [r.reference for r in got] == ["Isaiah 9:6-7"]
+
+
+def test_ss080_a_trailing_range_word_that_leads_nowhere_still_emits():
+    """Waiting is self-healing: a stray "to" costs a chunk, not the reference."""
+    tracker = ReferenceTracker()
+    assert tracker.feed("John chapter three verse sixteen to", 10.0, 12.0) == []
+    got = tracker.feed("be honest I love that verse", 12.0, 15.0)
+    assert [r.reference for r in got] == ["John 3:16"]
+
+
+def test_ss080_same_chapter_carry_still_reaches_back():
+    """Carry-over must survive a long gap inside one passage.
+
+    In the eval captions a preacher read Ezekiel 36:25, :26 and :27 with gaps
+    of 49 s and 130 s; a time-based cut-off tight enough to stop the bad
+    carries below would have broken these.
+    """
+    tracker = ReferenceTracker()
+    tracker.feed("Ezekiel 36 verse 25 then will I sprinkle clean water", 4540.0, 4543.0)
+    got = tracker.feed("look at verse 27 and I will put my spirit within you", 4719.0, 4722.0)
+    assert [r.reference for r in got] == ["Ezekiel 36:27"]
+
+
+def test_ss080_recent_chapter_change_still_carries_the_book():
+    """"John chapter three ... now chapter four verse one" is one passage."""
+    tracker = ReferenceTracker()
+    tracker.feed("John chapter three verse sixteen", 100.0, 102.0)
+    got = tracker.feed("now chapter four verse one", 115.0, 117.0)
+    assert [r.reference for r in got] == ["John 4:1"]
+
+
+def test_ss080_stale_chapter_change_emits_nothing_and_stops_carrying():
+    """A new chapter with no book spoken must not borrow a stale one.
+
+    From the eval captions: 245 s after "Nehemiah 13:3" the preacher said
+    "second Corinthians chapter 6 ... verse 14" and the ASR mangled the book,
+    so the tracker produced Nehemiah 6:14 — "be not unequally yoked", which is
+    2 Corinthians 6:14. Every following bare verse inherited the same wrong
+    book. Once the book is unknown the only safe answer is silence, until a
+    book is spoken again.
+    """
+    tracker = ReferenceTracker()
+    assert [r.reference for r in tracker.feed(
+        "Nehemiah 13 verse three now it came to pass", 3188.0, 3190.0
+    )] == ["Nehemiah 13:3"]
+
+    assert tracker.feed(
+        "chapter 6 and i'm reading from verse 14 be not unequally yoked", 3430.5, 3434.5
+    ) == []
+    assert tracker.feed(
+        "verse 16 and what agreement has the temple of god with idols", 3473.0, 3476.0
+    ) == []
+
+    # A spoken book clears the block, and carry works again after it.
+    assert [r.reference for r in tracker.feed(
+        "in Exodus chapter 12 from verse 44", 3838.0, 3841.0
+    )] == ["Exodus 12:44"]
+    assert [r.reference for r in tracker.feed(
+        "look at verse 45 also", 3860.0, 3862.0
+    )] == ["Exodus 12:45"]
