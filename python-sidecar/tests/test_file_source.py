@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pathlib
 import shutil
 import time
 import wave
@@ -212,3 +213,117 @@ def test_unreachable_url_with_no_cache_still_raises(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="no such video"):
         fs.prepare_source("https://www.youtube.com/watch?v=gone", cache_dir=tmp_path)
+
+
+def test_cached_entry_survives_a_moved_checkout(tmp_path):
+    """A cache written before the repo moved still replays.
+
+    meta.json records an absolute audio_path. When the checkout moved from
+    ~/Documents/Codes to ~/Codes, seven of ten cached entries pointed at a
+    directory that no longer existed — including both dense-reference sets.
+    The offline fallback then found nothing and re-raised the extractor's
+    error, so a stale path presented as a YouTube bot-check.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-abc123"
+    entry.mkdir()
+    audio = entry / "audio.webm"
+    audio.write_bytes(b"not really audio")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=abc123",
+        "url": "https://www.youtube.com/watch?v=abc123",
+        # The path as an older machine layout recorded it.
+        "audio_path": (
+            "/Users/someone/Documents/Codes/SermonSync"
+            "/python-sidecar/eval_cache/youtube-abc123/audio.webm"
+        ),
+        "title": "Moved checkout",
+        "source_id": "youtube-abc123",
+        "media_duration": 123.0,
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=abc123", tmp_path)
+
+    assert found is not None, "a cached entry must survive the checkout moving"
+    assert pathlib.Path(found.audio_path) == audio
+    assert pathlib.Path(found.audio_path).is_file()
+
+
+def test_cached_entry_without_audio_is_not_claimed(tmp_path):
+    """An entry whose audio is genuinely gone still reports nothing.
+
+    The rebase must not turn a missing file into a path that only looks real,
+    or the caller would try to replay a clip that is not there.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-def456"
+    entry.mkdir()
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=def456",
+        "url": "https://www.youtube.com/watch?v=def456",
+        "audio_path": "/gone/audio.webm",
+        "title": "No audio",
+        "source_id": "youtube-def456",
+        "media_duration": 1.0,
+    }))
+
+    assert _cached_by_url("https://www.youtube.com/watch?v=def456", tmp_path) is None
+
+
+def test_missing_caption_track_is_not_silently_swapped(tmp_path):
+    """A substituted caption track carries its own kind, not the named one.
+
+    The Christmas Service entry names an uploaded track that was never saved;
+    only the auto track is on disk. Agreement with an uploaded track and
+    agreement with YouTube's own ASR are different measurements, so the
+    substitute has to be labelled for what it is or a WER figure silently
+    changes meaning.
+    """
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-ghi789"
+    entry.mkdir()
+    (entry / "audio.webm").write_bytes(b"audio")
+    (entry / "captions_auto.en-orig.vtt").write_text("WEBVTT\n")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=ghi789",
+        "url": "https://www.youtube.com/watch?v=ghi789",
+        "audio_path": str(entry / "audio.webm"),
+        "captions_path": "/gone/captions_uploaded.en-XYZ.vtt",
+        "captions_kind": "uploaded",
+        "captions_lang": "en-XYZ",
+        "title": "Swapped captions",
+        "source_id": "youtube-ghi789",
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=ghi789", tmp_path)
+
+    assert found is not None
+    assert pathlib.Path(found.captions_path).name == "captions_auto.en-orig.vtt"
+    assert found.captions_kind == "auto", "the substitute must not inherit 'uploaded'"
+
+
+def test_entry_with_no_captions_on_disk_replays_without_them(tmp_path):
+    """Audio still replays when the named captions are gone entirely."""
+    from engine.audio.file_source import _cached_by_url
+
+    entry = tmp_path / "youtube-jkl012"
+    entry.mkdir()
+    (entry / "audio.webm").write_bytes(b"audio")
+    (entry / "meta.json").write_text(json.dumps({
+        "source": "https://www.youtube.com/watch?v=jkl012",
+        "url": "https://www.youtube.com/watch?v=jkl012",
+        "audio_path": str(entry / "audio.webm"),
+        "captions_path": "/gone/captions_auto.en-orig.vtt",
+        "captions_kind": "auto",
+        "title": "No captions",
+        "source_id": "youtube-jkl012",
+    }))
+
+    found = _cached_by_url("https://www.youtube.com/watch?v=jkl012", tmp_path)
+
+    assert found is not None
+    assert found.captions_path is None
+    assert found.captions_kind is None

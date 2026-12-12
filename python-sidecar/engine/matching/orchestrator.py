@@ -228,12 +228,24 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _payload_results(results: list[dict]) -> list[dict]:
+        """The fields the UI is sent for each match.
+
+        An explicit whitelist, so a matcher's internal bookkeeping does not
+        leak onto the wire. That also means a new field has to be added here
+        to exist for the UI at all: `verse_end` was produced by the spoken
+        matcher and dropped here, so SS-081's range handling — the range title,
+        the "+N more" hint, the span highlight and folding a single verse into
+        a range that already covers it — never had the data to work from. A
+        card for "Ephesians 2:5-6" arrived as a plain Ephesians 2:5.
+        """
         return [
             {
                 "reference": r["reference"],
                 "book": r["book"],
                 "chapter": r["chapter"],
                 "verse": r["verse"],
+                # None for a single verse; the last verse of a spoken range.
+                "verse_end": r.get("verse_end"),
                 "text": r["text"],
                 "version": r["version"],
                 "confidence": r["confidence"],
