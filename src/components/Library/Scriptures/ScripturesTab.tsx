@@ -8,6 +8,7 @@ import { useConfigStore } from "../../../stores/configStore";
 import { useScriptureNavigatorStore } from "../../../stores/scriptureNavigatorStore";
 import type { BibleBook, BibleBookPayload, BibleImportResult, BibleVerse, BibleVersionEntry, LocalBibleEntry, ScriptureSearchMode, SearchableLibraryTabProps } from "../types";
 import { PaneEmpty } from "../shared";
+import { slideActionButtonStyle } from "../styles";
 import { isTauriRuntime, normalizeSearch } from "../utils";
 import { fetchBibleJson, referenceLabel, toProjectorSlide } from "./bibleApi";
 import { ScriptureCellButton, ScripturePane } from "./ScripturePane";
@@ -30,6 +31,9 @@ export function ScripturesTab({
   const defaultBibleVersion = useConfigStore((state) => state.bibleVersion);
   const configuredVersions = useConfigStore((state) => state.bibleVersions);
   const setDefaultBibleVersion = useConfigStore((state) => state.setBibleVersion);
+  // SS-081: one rule for the whole app — the deck reads the same setting.
+  const slideClickAction = useConfigStore((state) => state.slideClickAction);
+  const setSlideClickAction = useConfigStore((state) => state.setSlideClickAction);
   const setBibleVersions = useConfigStore((state) => state.setBibleVersions);
   const [versions, setVersions] = useState<BibleVersionEntry[]>([]);
   const [books, setBooks] = useState<BibleBook[]>([]);
@@ -595,7 +599,12 @@ export function ScripturesTab({
   };
 
   const handleTextClick = (book: string, chapter: number, verse: BibleVerse) => {
-    onPreviewSlide(selectVerse(book, chapter, verse));
+    const slide = selectVerse(book, chapter, verse);
+    if (slideClickAction === "live") {
+      onSendLive(slide);
+      return;
+    }
+    onPreviewSlide(slide);
   };
 
   const handleTextDoubleClick = (book: string, chapter: number, verse: BibleVerse) => {
@@ -879,6 +888,27 @@ export function ScripturesTab({
 
         <ScripturePane
           title={textSearchQuery ? "Search Results" : "Verse"}
+          action={
+            <div role="group" aria-label="Scripture click action" style={{ display: "flex", overflow: "hidden", borderRadius: "var(--radius-sm)" }}>
+              <button
+                type="button"
+                aria-pressed={slideClickAction === "preview"}
+                onClick={() => setSlideClickAction("preview")}
+                style={slideActionButtonStyle(slideClickAction === "preview")}
+              >
+                Preview First
+              </button>
+              <button
+                type="button"
+                aria-pressed={slideClickAction === "live"}
+                onClick={() => setSlideClickAction("live")}
+                style={slideActionButtonStyle(slideClickAction === "live", "live")}
+                title="One click sends the verse straight to the screen"
+              >
+                Live
+              </button>
+            </div>
+          }
         >
           {versionNote && (
             <div

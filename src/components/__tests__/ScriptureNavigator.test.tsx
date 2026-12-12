@@ -63,7 +63,7 @@ describe("scripture navigator (SS-081)", () => {
     // selectBible writes the chosen version to the config store, which persists
     // across tests in this file; without this a later test starts on whichever
     // version the previous one picked.
-    useConfigStore.setState({ bibleVersion: "TEST" });
+    useConfigStore.setState({ bibleVersion: "TEST", slideClickAction: "preview" });
     useSongStore.setState({ songs: [], initialized: true });
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     // jsdom has no scrollIntoView; every verse row gets a spy via the prototype.
@@ -184,6 +184,65 @@ describe("scripture navigator (SS-081)", () => {
 
     await act(async () => row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     expect(sentLive.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
+  });
+
+  it("sends live on a single click once the operator chooses Live", async () => {
+    await render();
+    await settle();
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 1 });
+    });
+    await settle();
+
+    const liveToggle = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Live")!;
+    expect(liveToggle).not.toBeUndefined();
+    await act(async () => liveToggle.click());
+
+    const row = verseRow("The same came to Jesus by night")!;
+    const previewedBefore = previewed.length;
+    await act(async () => row.click());
+
+    expect(sentLive.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
+    expect(previewed).toHaveLength(previewedBefore);
+    // And it is the shared setting, so the deck behaves the same way.
+    expect(useConfigStore.getState().slideClickAction).toBe("live");
+  });
+
+  it("marks the Live option so one-click-live cannot be mistaken for the safe setting", async () => {
+    await render();
+    await settle();
+
+    const toggle = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === text)!;
+
+    // Preview First is the pressed option to begin with.
+    expect(toggle("Preview First").getAttribute("aria-pressed")).toBe("true");
+    expect(toggle("Live").getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => toggle("Live").click());
+
+    expect(toggle("Live").getAttribute("aria-pressed")).toBe("true");
+    expect(toggle("Preview First").getAttribute("aria-pressed")).toBe("false");
+    // The active Live option uses the error colour, not the ordinary accent,
+    // so the dangerous mode does not look like the safe one.
+    expect(toggle("Live").style.background).toContain("--color-error");
+    expect(toggle("Preview First").style.background).not.toContain("--color-error");
+  });
+
+  it("still previews on a single click in the default mode", async () => {
+    await render();
+    await settle();
+    act(() => {
+      useScriptureNavigatorStore.getState().openReference({ book: "John", chapter: 3, verse: 1 });
+    });
+    await settle();
+
+    const row = verseRow("The same came to Jesus by night")!;
+    await act(async () => row.click());
+
+    expect(previewed.at(-1)?.reference).toMatchObject({ book: "John", chapter: 3, verse: 2 });
+    expect(sentLive).toHaveLength(0);
   });
 
   it("steps into the next chapter instead of wrapping to verse 1", async () => {

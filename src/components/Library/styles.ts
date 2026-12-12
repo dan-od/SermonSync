@@ -34,12 +34,21 @@ export const addSongButtonStyle: React.CSSProperties = {
   transition: "background 120ms ease, border-color 120ms ease, color 120ms ease",
 };
 
-export function slideActionButtonStyle(isActive: boolean): React.CSSProperties {
+/**
+ * SS-081: `tone` marks the option that puts something on the screen.
+ *
+ * Both states used the same accent, so an operator could not tell at a glance
+ * whether their next click would preview or go live. The live option is given
+ * the error colour when it is the active one — the same red the app uses for
+ * what is on air — so one-click-live never looks like the safe setting.
+ */
+export function slideActionButtonStyle(isActive: boolean, tone: "primary" | "live" = "primary"): React.CSSProperties {
+  const activeBackground = tone === "live" ? "var(--color-error)" : "var(--color-primary)";
   return {
     border: "none",
     outline: "none",
     padding: "3px 7px",
-    background: isActive ? "var(--color-primary)" : "var(--bg-elevated)",
+    background: isActive ? activeBackground : "var(--bg-elevated)",
     color: isActive ? "var(--fg-on-accent)" : "var(--fg-muted)",
     cursor: "pointer",
     fontFamily: "var(--font-mono)",

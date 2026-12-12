@@ -1,4 +1,5 @@
 import type { SuggestionCard } from "../../types/state";
+import { useConfigStore } from "../../stores/configStore";
 import { confidenceTone, rangeExtraCount, rangeLabel, referenceLabel } from "./suggestionDeckUtils";
 
 export function SuggestionCardView({
@@ -22,6 +23,9 @@ export function SuggestionCardView({
   // The title shows the whole passage; `label` stays the verse that goes live.
   const title = rangeLabel(card);
   const extraVerses = rangeExtraCount(card);
+  // SS-081: the same setting the scripture panel's Preview First / Live toggle
+  // writes, so a click means the same thing on a card as on a verse row.
+  const slideClickAction = useConfigStore((state) => state.slideClickAction);
   const confidencePercent = Math.round(card.confidence * 100);
   const confidenceColor = confidenceTone(card.confidence);
   const isPreview = previewReference === label;
@@ -29,7 +33,7 @@ export function SuggestionCardView({
 
   return (
     <article
-      onClick={() => onPreview(card)}
+      onClick={() => (slideClickAction === "live" ? onSendLive(card) : onPreview(card))}
       onDoubleClick={() => onSendLive(card)}
       style={{
         position: "relative",
