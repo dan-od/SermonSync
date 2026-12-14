@@ -27,7 +27,7 @@ def main() -> int:
     args = parser.parse_args()
     for run_dir in args.run_dirs:
         report = score_run_dir(run_dir)
-        headline = json.loads((run_dir / "metrics.json").read_text())["headline"]
+        headline = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["headline"]
         print(f"{run_dir}: {report}")
         for key, value in headline.items():
             print(f"  {key:32} {value}")

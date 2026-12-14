@@ -46,9 +46,14 @@ async def start_pipeline() -> "asyncio.Task":
 
     apply_persisted_groq()
     # SS-075: explicit references only, unless Settings turned broad matching on.
-    from engine.matching.orchestrator import apply_persisted_spoken_only
+    # SS-082: and Stage 0 on interim text, off unless it was turned on.
+    from engine.matching.orchestrator import (
+        apply_persisted_interim_stage0,
+        apply_persisted_spoken_only,
+    )
 
     apply_persisted_spoken_only()
+    apply_persisted_interim_stage0()
     status_task = asyncio.create_task(status_emitter())
     return status_task
 

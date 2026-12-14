@@ -189,7 +189,7 @@ def score_run(run: Run) -> tuple[dict, dict]:
     expected: list[Expected] = []
     exp_source = None
     if exp_path is not None:
-        expected = [x for x in expected_from_json(exp_path) if run.covers(x.t)]
+        expected = [x for x in expected_from_json(exp_path, captions) if run.covers(x.t)]
         exp_source = f"expected_refs.json ({exp_path})"
     elif captions is not None:
         expected = expected_played(captions, run)
@@ -197,6 +197,9 @@ def score_run(run: Run) -> tuple[dict, dict]:
     preds = predictions(run)
     det = detection(expected, preds, window)
     det["expected_source"] = exp_source
+    # SS-083: name the mark "spoken at" means, so a change to it shows up in the
+    # metrics instead of looking like the pipeline got slower.
+    det["latency_mark"] = "end of the caption line the reference was spoken in"
     if exp_source is None:
         # Nothing to score suggestions against: precision is unknown, not 0.
         det["precision"] = det["precision_top1"] = None
@@ -205,6 +208,7 @@ def score_run(run: Run) -> tuple[dict, dict]:
         {
             "ref": x.ref.reference,
             "t": x.t,
+            "t_start": x.t_start,
             "kind": x.ref.kind,
             "hit_t": x.hit_t,
             "latency_s": round(x.hit_t - x.t, 2) if x.hit_t is not None else None,
@@ -549,7 +553,7 @@ def score_run_dir(run_dir: str | Path) -> Path:
     run = load_run(run_dir)
     metrics, details = score_run(run)
     out = Path(run_dir)
-    (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     # SS-078: the latency budget on its own, for before/after comparison.
     (out / "latency.json").write_text(
         json.dumps(
@@ -559,9 +563,10 @@ def score_run_dir(run_dir: str | Path) -> Path:
                 "stages": metrics["ss078_latency"],
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
-    (out / "details.json").write_text(json.dumps(details, indent=2))
+    (out / "details.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
     report = out / "report.md"
-    report.write_text(render_report(metrics, details))
+    report.write_text(render_report(metrics, details), encoding="utf-8")
     return report

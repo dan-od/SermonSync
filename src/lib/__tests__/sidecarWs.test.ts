@@ -83,4 +83,38 @@ describe("sidecar websocket dispatch", () => {
     expect(useSessionStore.getState().lastLatencyMs).toBe(222);
     expect(useAudioStore.getState().latencyMs).toBe(222);
   });
+
+  it("routes a retraction to the deck (SS-082)", () => {
+    dispatchSidecarEvent({
+      type: "suggestions",
+      sentence: "to John 3 16 for God so loved",
+      results: [
+        {
+          reference: "John 3:16",
+          book: "John",
+          chapter: 3,
+          verse: 16,
+          text: "For God so loved the world",
+          version: "KJV",
+          confidence: 0.95,
+          confidence_pct: 95,
+          stage: 0,
+          source_stages: [0],
+          provisional: true,
+        },
+      ],
+    });
+    expect(useSuggestionStore.getState().cards).toHaveLength(1);
+
+    dispatchSidecarEvent({
+      type: "suggestion_retracted",
+      reference: "John 3:16",
+      book: "John",
+      chapter: 3,
+      verse: 16,
+      reason: "unconfirmed",
+    });
+
+    expect(useSuggestionStore.getState().cards).toHaveLength(0);
+  });
 });

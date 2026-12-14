@@ -434,122 +434,44 @@ def test_segmentation_defaults():
     assert st.min_flush_seconds == 0.4
     assert st.silence_flush_seconds + vad.EnergyVAD().hangover_ms / 1000 == 0.8
 
-
 # --------------------------------------------------------------------------
-# SS-080: the soft cut
+# SS-082: the soft cut is gone
 # --------------------------------------------------------------------------
 
 
-def _loaded(transcriber: streaming.StreamingTranscriber, seconds: float) -> None:
-    """Put `seconds` of silence in the buffer without going through feed()."""
-    transcriber._buf.extend(b"\x00\x00" * int(seconds * transcriber.sample_rate))
+def test_the_soft_cut_is_gone(monkeypatch):
+    """SS-082: removed, code and env flag.
 
-
-def test_soft_cut_waits_until_enough_audio_has_built_up():
-    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
-    now = 1000.0
-    _loaded(t, 1.0)
-    # A perfectly good pause, but only a second of audio behind it: cutting
-    # here would hand Whisper a fragment too short to transcribe well.
-    t._pause_marks = [(int(0.6 * 16000 * 2), now - 0.4, now - 0.2)]
-    assert t._soft_cut(now) is None
-
-
-def test_soft_cut_takes_the_most_recent_usable_pause():
-    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
-    now = 1000.0
-    _loaded(t, 4.0)
-    early = (int(1.0 * 16000 * 2), now - 3.1, now - 3.0)
-    recent = (int(3.0 * 16000 * 2), now - 1.1, now - 1.0)
-    t._pause_marks = [early, recent]
-    # `early` is outside the 1.5 s lookback; `recent` is the cut point.
-    assert t._soft_cut(now) == recent
-
-
-def test_soft_cut_ignores_a_pause_that_is_no_longer_recent():
-    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
-    now = 1000.0
-    _loaded(t, 4.0)
-    # Cutting at a pause from four seconds ago would emit stale audio and
-    # leave the live tail waiting even longer.
-    t._pause_marks = [(int(2.0 * 16000 * 2), now - 4.2, now - 4.0)]
-    assert t._soft_cut(now) is None
-
-
-def test_soft_cut_will_not_produce_a_chunk_below_the_flush_floor():
-    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
-    now = 1000.0
-    _loaded(t, 3.0)
-    # The pause sits 0.1 s into the buffer, under min_flush_seconds (0.4).
-    t._pause_marks = [(int(0.1 * 16000 * 2), now - 0.5, now - 0.3)]
-    assert t._soft_cut(now) is None
-
-
-def test_feed_records_a_pause_as_the_vad_heard_it():
-    """Capture forwards speech frames only, so a gap between feeds is a
-    non-speech run — that is what makes it a free cut point."""
-    t = streaming.StreamingTranscriber(sample_rate=16000)
-    t._running = True
-    frame = b"\x00\x00" * 1600  # 0.1 s
-
-    t.feed(frame)
-    t.feed(frame)  # continuous speech: no mark
-    assert t._pause_marks == []
-
-    t._last_feed_ts -= 0.5  # a half-second of non-speech
-    boundary = t._fed_bytes
-    t.feed(frame)
-
-    assert len(t._pause_marks) == 1
-    offset, speech_end, resumed = t._pause_marks[0]
-    assert offset == boundary
-    assert resumed - speech_end >= t.soft_pause_seconds
-
-
-def test_a_soft_cut_keeps_the_live_tail():
-    """The cut emits the audio before the pause and keeps what follows.
-
-    Dropping the tail, which an ordinary cut does because the buffer is empty
-    by then, would lose the words the speaker had already resumed saying.
+    The cut worked — it fired 28 times in the anchor window and brought the
+    chunk median from 6.04 s to 5.16 s — but measured on an idle machine it
+    made cards *slower*, not faster: the Christmas clip's spoken-reference-to-
+    card median went 4.08 s -> 4.78 s and Monday's 5.50 s -> 6.60 s, because a
+    turbo pass costs about the same whatever the chunk length, so more chunks
+    is simply more inference. SERMONSYNC_SOFT_CUT must no longer do anything.
     """
-    t = streaming.StreamingTranscriber(sample_rate=16000, soft_cut_enabled=True)
-    now = 1000.0
-    _loaded(t, 4.0)
-    mark = (int(3.0 * 16000 * 2), now - 1.1, now - 1.0)
-    t._pause_marks = [mark]
-
-    soft = t._soft_cut(now)
-    assert soft == mark
-
-    offset = soft[0]
-    cut_len = offset - t._buf_offset
-    chunk = bytes(t._buf[:cut_len])
-    del t._buf[:cut_len]
-    t._buf_offset = offset
-
-    assert len(chunk) / (t.sample_rate * 2) == 3.0
-    assert t._buffered_seconds() == 1.0
-
-
-def test_cut_timing_reports_a_soft_cut_as_its_own_reason():
+    monkeypatch.setenv("SERMONSYNC_SOFT_CUT", "1")
     t = streaming.StreamingTranscriber(sample_rate=16000)
+    assert not hasattr(t, "_soft_cut")
+    assert not hasattr(t, "soft_cut_enabled")
+    assert not hasattr(t, "_pause_marks")
+
+
+def test_a_cut_is_either_a_pause_or_the_ceiling():
+    """The only two reasons left, and _cut_timing must still explain both."""
+    t = streaming.StreamingTranscriber(sample_rate=16000)
+    t._buf.extend(b"\x00\x00" * int(3.0 * 16000))
+    assert t._cut_reason() == "pause"
+    t._buf.extend(b"\x00\x00" * int(4.0 * 16000))
+    assert t._cut_reason() == "ceiling"
+
     cut_ts = 2000.0
-    # The cut was due 0.2 s after speech stopped; it happened 0.25 s after.
-    timing = t._cut_timing("soft", int(3.0 * 16000 * 2), cut_ts, cut_ts - 0.25)
-    assert timing["buffered"] == 3.0
-    assert timing["waited_ms"] == pytest.approx(50.0, abs=1.0)
-    assert timing["speech_end_ago_ms"] > 0
+    pause = t._cut_timing("pause", int(3.0 * 16000 * 2), cut_ts, cut_ts - 0.6)
+    assert pause["buffered"] == 3.0
+    # Due 0.5 s (silence_flush_seconds) after the last frame, cut 0.6 s after.
+    assert pause["waited_ms"] == pytest.approx(100.0, abs=1.0)
+    assert pause["speech_end_ago_ms"] > 0
 
-
-def test_soft_cut_is_off_unless_asked_for():
-    """SS-080: the cut ships off, because its effect is still unmeasured.
-
-    The only run taken so far was on a machine whose load climbed from 5 to
-    21, so its latency figures say nothing about the cut either way.
-    """
-    t = streaming.StreamingTranscriber(sample_rate=16000)
-    assert t.soft_cut_enabled is False
-    now = 1000.0
-    _loaded(t, 4.0)
-    t._pause_marks = [(int(3.0 * 16000 * 2), now - 1.1, now - 1.0)]
-    assert t._soft_cut(now) is None
+    ceiling = t._cut_timing("ceiling", int(7.0 * 16000 * 2), cut_ts, cut_ts - 0.1)
+    assert ceiling["buffered"] == 7.0
+    # A second past the 6 s ceiling means the loop was busy for that second.
+    assert ceiling["waited_ms"] == pytest.approx(1000.0, abs=1.0)

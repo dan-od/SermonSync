@@ -80,7 +80,9 @@ class RunRecorder:
     # ------------------------------------------------------------------
     def open(self, meta: dict) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        (self.run_dir / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+        (self.run_dir / "meta.json").write_text(
+            json.dumps(meta, indent=2, default=str), encoding="utf-8"
+        )
         self._fh = (self.run_dir / "events.jsonl").open("w", encoding="utf-8")
         self._wall0 = time.time()
         self._write("run_start", {"meta": meta})

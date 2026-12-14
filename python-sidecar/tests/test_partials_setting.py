@@ -70,3 +70,116 @@ def test_setting_endpoint_persists(monkeypatch):
         assert api.streaming_transcriber.partial_mode == "off"
     finally:
         api.streaming_transcriber.set_partial_mode("main")
+
+
+# --------------------------------------------------------------------------
+# SS-082: the default depends on what carries the inference
+# --------------------------------------------------------------------------
+
+
+class _Store:
+    """An app.db stand-in that records what was written."""
+
+    def __init__(self, **initial):
+        self.data = dict(initial)
+
+    def set_setting(self, key, value):
+        self.data[key] = value
+
+    def get_setting(self, key, default=None):
+        return self.data.get(key, default)
+
+
+def _apply(monkeypatch, store, accelerated=True):
+    from api import transcription as api
+
+    monkeypatch.setattr(api, "get_store", lambda: store)
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: accelerated)
+    api.apply_persisted_partials()
+    return api.streaming_transcriber.partial_mode
+
+
+@pytest.fixture(autouse=True)
+def _restore_partial_mode():
+    mode = streaming.streaming_transcriber.partial_mode
+    yield
+    streaming.streaming_transcriber.set_partial_mode(mode)
+
+
+def test_accelerated_machines_run_small_interims(monkeypatch):
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: True)
+    assert streaming.default_partial_mode() == "tiny.en"
+
+
+def test_cpu_only_machines_run_no_interims(monkeypatch):
+    """A Ryzen 9 6900HS on faster-whisper cpu/int8 runs at rtf ~1.0 and lands
+    finals 7-9 s late; interims come straight out of that budget. With them
+    off the same window caught 3 of 3 spoken references against 2 of 3."""
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: False)
+    assert streaming.default_partial_mode() == "off"
+
+
+def test_an_unanswerable_probe_does_not_stop_startup(monkeypatch):
+    def boom():
+        raise RuntimeError("no ctranslate2")
+
+    monkeypatch.setattr(whisper_engine, "accelerated", boom)
+    assert streaming.default_partial_mode() == "off"
+
+
+def test_the_machine_default_applies_when_nothing_is_stored(monkeypatch):
+    store = _Store()
+    assert _apply(monkeypatch, store, accelerated=False) == "off"
+    # Nothing was written: the install follows the code default from here on,
+    # including if the machine later gains a GPU.
+    assert store.data == {}
+
+
+def test_a_persisted_main_is_migrated_once(monkeypatch):
+    from api import transcription as api
+
+    store = _Store(**{api.PARTIALS_SETTING: "main"})
+    assert _apply(monkeypatch, store, accelerated=True) == "tiny.en"
+    assert store.data[api.PARTIALS_SETTING] is None
+    assert store.data[api.PARTIALS_MIGRATION_SETTING] == api.PARTIALS_MIGRATION
+
+
+def test_main_chosen_after_the_migration_is_kept(monkeypatch):
+    """Operators can still pick it. SS-078 showed "main" was being written
+    unconditionally at every startup, which is why a stored "main" is treated
+    as a default rather than a choice — but only until the migration has run."""
+    from api import transcription as api
+
+    store = _Store(**{
+        api.PARTIALS_SETTING: "main",
+        api.PARTIALS_MIGRATION_SETTING: api.PARTIALS_MIGRATION,
+    })
+    assert _apply(monkeypatch, store, accelerated=False) == "main"
+
+
+def test_any_other_explicit_choice_survives(monkeypatch):
+    from api import transcription as api
+
+    store = _Store(**{api.PARTIALS_SETTING: "base.en"})
+    assert _apply(monkeypatch, store, accelerated=False) == "base.en"
+    assert api.PARTIALS_MIGRATION_SETTING not in store.data
+
+
+def test_a_broken_store_falls_back_to_the_machine_default(monkeypatch):
+    class Broken:
+        def get_setting(self, key, default=None):
+            raise OSError("app.db is locked")
+
+        def set_setting(self, key, value):
+            raise OSError("app.db is locked")
+
+    assert _apply(monkeypatch, Broken(), accelerated=True) == "tiny.en"
+
+
+def test_a_slow_cpu_still_gets_told_it_cannot_keep_up(monkeypatch):
+    """SS-082 turns interims off on CPU; the warning that says why must stay."""
+    monkeypatch.setattr(whisper_engine, "_rtf_samples", [1.02, 0.98, 1.10])
+    monkeypatch.setattr(whisper_engine, "_accelerated", lambda: False)
+    streaming.streaming_transcriber.set_partial_mode("off")
+    warning = whisper_engine.latency_warning()
+    assert warning is not None and "slow" in warning

@@ -33,7 +33,7 @@ def load(path: str) -> dict:
     p = Path(path)
     if p.is_dir():
         p = p / "metrics.json"
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def flatten(d: dict, prefix: str = "") -> dict:

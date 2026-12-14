@@ -59,9 +59,32 @@ def expected_from_captions(captions: cap.Captions, start: float, end: float) -> 
 _REF_STR = re.compile(r"^(?P<book>.+?)\s+(?P<ch>\d+)(?::(?P<v>\d+)(?:-(?P<e>\d+))?)?$")
 
 
-def expected_from_json(path: Path) -> list[Expected]:
+def _spoken_end(captions: cap.Captions | None, t: float) -> float:
+    """When the reference that starts at `t` finished being spoken.
+
+    SS-083: a fixture entry carries one timestamp, and it is the *start* of the
+    caption line the reference was read out of — the fixtures were frozen from
+    `SpokenRef.t_start`. Latency and the reference-span WER window both need the
+    other end: the caption-derived path has always measured "spoken at" from the
+    end of that line (`expected_from_captions` feeds the tracker
+    `max(seg.words[-1].t, seg.t_start)`), because a card cannot exist before the
+    verse number has been said. Taking the fixture's single mark for both ends
+    moved the yardstick about 1.2-1.6 s earlier on every reference and collapsed
+    the WER span to a sliver, which read as a latency regression across SS-080
+    when no run had actually slowed down. So recover the far end from the
+    captions, which puts fixture-scored and parser-scored runs back on one scale.
+    """
+    if captions is None:
+        return t
+    for seg in captions.segments:
+        if seg.t_start <= t <= seg.t_end:
+            return max(seg.words[-1].t if seg.words else seg.t_start, seg.t_start, t)
+    return t
+
+
+def expected_from_json(path: Path, captions: cap.Captions | None = None) -> list[Expected]:
     out = []
-    for item in json.loads(path.read_text()):
+    for item in json.loads(path.read_text(encoding="utf-8")):
         if "ref" in item:
             m = _REF_STR.match(item["ref"].strip())
             if not m:
@@ -72,8 +95,10 @@ def expected_from_json(path: Path) -> list[Expected]:
             ref = SpokenRef(
                 item["book"], int(item["chapter"]), item.get("verse"), item.get("verse_end")
             )
-        t = float(item["t"])
-        out.append(Expected(ref, t, float(item.get("t_start", t))))
+        t_start = float(item["t"])
+        # An explicit "t_end" wins; otherwise recover it from the captions.
+        t = float(item["t_end"]) if "t_end" in item else _spoken_end(captions, t_start)
+        out.append(Expected(ref, t, float(item.get("t_start", t_start))))
     return out
 
 
