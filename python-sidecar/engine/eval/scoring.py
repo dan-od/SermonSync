@@ -189,7 +189,7 @@ def score_run(run: Run) -> tuple[dict, dict]:
     expected: list[Expected] = []
     exp_source = None
     if exp_path is not None:
-        expected = [x for x in expected_from_json(exp_path) if run.covers(x.t)]
+        expected = [x for x in expected_from_json(exp_path, captions) if run.covers(x.t)]
         exp_source = f"expected_refs.json ({exp_path})"
     elif captions is not None:
         expected = expected_played(captions, run)
@@ -197,6 +197,9 @@ def score_run(run: Run) -> tuple[dict, dict]:
     preds = predictions(run)
     det = detection(expected, preds, window)
     det["expected_source"] = exp_source
+    # SS-083: name the mark "spoken at" means, so a change to it shows up in the
+    # metrics instead of looking like the pipeline got slower.
+    det["latency_mark"] = "end of the caption line the reference was spoken in"
     if exp_source is None:
         # Nothing to score suggestions against: precision is unknown, not 0.
         det["precision"] = det["precision_top1"] = None
@@ -205,6 +208,7 @@ def score_run(run: Run) -> tuple[dict, dict]:
         {
             "ref": x.ref.reference,
             "t": x.t,
+            "t_start": x.t_start,
             "kind": x.ref.kind,
             "hit_t": x.hit_t,
             "latency_s": round(x.hit_t - x.t, 2) if x.hit_t is not None else None,
