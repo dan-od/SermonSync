@@ -28,6 +28,9 @@ class FeedRequest(BaseModel):
     label: Optional[str] = None
     # {"streaming.silence_flush_seconds": 0.6, ...} — restored after the run.
     overrides: dict[str, Any] = Field(default_factory=dict)
+    # SS-084: the VAD sensitivity to run at. None = the shipped default, which
+    # is what a fresh operator console uses. See feed.apply_sensitivity.
+    vad_sensitivity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     score: bool = True
     # The source's uploaded captions are known to be human-written.
     captions_human: bool = False
@@ -45,6 +48,7 @@ async def post_test_feed(req: FeedRequest) -> dict:
             sample_rate=req.sample_rate,
             label=req.label,
             overrides=req.overrides,
+            vad_sensitivity=req.vad_sensitivity,
             score=req.score,
             captions_human=req.captions_human,
         )

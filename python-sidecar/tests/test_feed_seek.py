@@ -409,3 +409,31 @@ def test_seek_route_passes_the_position(monkeypatch):
     monkeypatch.setattr(dev_feed.test_feed, "seek", fake_seek)
     out = asyncio.run(dev_feed.post_test_feed_seek(dev_feed.SeekRequest(position=30)))
     assert seen == [30] and out["position"] == 30
+
+
+def test_a_run_uses_the_shipped_vad_sensitivity_by_default():
+    """SS-084: a run has no operator console to push a sensitivity, so it used
+    to sit on whatever its data directory held — a scratch one, nothing. The
+    numbers have to be measured at the setting operators actually get."""
+    from engine.audio import vad
+    from engine.eval import feed
+
+    detector = vad.get_detector()
+    original = detector.sensitivity
+    try:
+        vad.set_sensitivity(0.8)
+        undo = feed.apply_sensitivity(None)
+        assert detector.sensitivity == pytest.approx(vad.DEFAULT_SENSITIVITY)
+        feed.restore_overrides(undo)
+        assert detector.sensitivity == pytest.approx(0.8)
+
+        # An explicit value reproduces a console tuned away from the default,
+        # and moves the *threshold* with it rather than only the label — a run
+        # that set `vad.threshold` by hand still reported sensitivity 0.5.
+        feed.apply_sensitivity(vad.DEFAULT_SENSITIVITY)
+        default_threshold = detector.threshold
+        feed.apply_sensitivity(0.36)
+        assert detector.sensitivity == pytest.approx(0.36)
+        assert detector.threshold != pytest.approx(default_threshold)
+    finally:
+        vad.set_sensitivity(original)
