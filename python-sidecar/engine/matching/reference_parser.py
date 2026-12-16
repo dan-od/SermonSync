@@ -542,12 +542,41 @@ def _book_ref(toks: list[_Tok], i: int, ctx: RefContext | None) -> tuple[SpokenR
 def _book_then_verse(
     toks: list[_Tok], i: int, j: int, entry: _BookEntry
 ) -> tuple[SpokenRef, int] | None:
-    """A book named with a verse but no chapter ("Jude verse 24", "John verse
-    two"). Single-chapter books mean chapter 1. For any other book the chapter
-    is unknown: return a context-only marker so the verse is not wrongly
-    carried over to the previous passage."""
-    if entry.weak or _word(toks, j) not in VERSE_WORDS:
+    """A book named with no chapter: either with a verse ("Jude verse 24",
+    "John verse two") or with nothing usable after it at all ("... Matthew" |
+    "and verse 11", where the chapter was lost at a chunk seam).
+
+    Single-chapter books mean chapter 1. For any other book the chapter is
+    unknown, so both cases return a context-only marker rather than a
+    reference, which stops a following verse being carried over to whatever
+    passage was being read before.
+    """
+    if entry.weak:
         return None
+    if _word(toks, j) in VERSE_WORDS:
+        hit = _book_verse_no_chapter(toks, i, j, entry)
+        if hit is not None:
+            return hit
+    # SS-084: a book name with nothing after it still means the speaker has
+    # moved, even though we cannot tell where to. The chapter can be lost
+    # between fragments ("the mysteries of the kingdom, Matthew" | "13 and
+    # verse 11" — with the "13" dropped by the ASR at the seam), and without
+    # this the stranded name parsed to nothing at all, so the bare "verse 11"
+    # that followed carried from the *previous* book's chapter and produced a
+    # confident card for a passage nobody read. Reset the context to this book
+    # instead: if the chapter arrives in the next fragment the rolling window
+    # re-reads both together, and if it never arrives we emit nothing, which
+    # is the right answer. Homophones ("Jude"/"Jew") and lowercase everyday
+    # words are too weak to move the context on their own.
+    if entry.homophone or not toks[i].capitalized:
+        return None
+    return SpokenRef(entry.name, 0, None, None, toks[i].start, toks[j - 1].end, 0.0), j
+
+
+def _book_verse_no_chapter(
+    toks: list[_Tok], i: int, j: int, entry: _BookEntry
+) -> tuple[SpokenRef, int] | None:
+    """"Jude verse 24": a verse named with no chapter."""
     tail = _verse_and_range(toks, j)
     if tail is None:
         return None
