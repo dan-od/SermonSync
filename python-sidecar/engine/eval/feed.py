@@ -135,8 +135,10 @@ def restore_overrides(undo: list[tuple[object, str, object]]) -> None:
 def _pipeline_config() -> dict:
     from ..audio import vad, worship_detector
     from ..audio.capture import capture_manager
+    from ..matching.orchestrator import get_orchestrator
     from ..transcription.streaming import streaming_transcriber
 
+    orchestrator = get_orchestrator()
     detector = vad.get_detector()
     st = streaming_transcriber
     return {
@@ -182,6 +184,12 @@ def _pipeline_config() -> dict:
                 "hallucination_filter",
             )
             if hasattr(st, k)
+        },
+        # SS-082: which matching arm the run was, so a measurement of the
+        # interim stage can be told apart from one without it afterwards.
+        "matching": {
+            "spoken_only": orchestrator.spoken_only,
+            "interim_stage0": orchestrator.interim_stage0,
         },
     }
 

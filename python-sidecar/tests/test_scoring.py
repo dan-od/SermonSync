@@ -257,3 +257,56 @@ def test_precision_by_stage(tmp_path):
     by = json.loads((run_dir / "metrics.json").read_text())["detection"]["by_stage"]
     assert by["0"] == {"suggestions": 1, "matched": 1, "precision": 100.0, "found": 1}
     assert by["4"]["precision"] == 0.0
+
+
+# SS-083: the caption line a reference is spoken in, with per-word times, so the
+# fixture's single mark (the line's start) and the line's end are far apart.
+REF_LINE_VTT = """WEBVTT
+Kind: captions
+Language: en
+
+00:00:01.000 --> 00:00:04.000 align:start position:0%
+john<00:00:02.400><c> chapter</c><00:00:03.400><c> three</c><00:00:03.900><c> sixteen</c>
+
+00:00:04.000 --> 00:00:08.000 align:start position:0%
+for<00:00:05.000><c> god</c><00:00:06.500><c> so</c>
+"""
+
+
+def test_fixture_latency_is_measured_from_the_end_of_the_spoken_reference(tmp_path):
+    """SS-083: a fixture's `t` is where the reference *starts* being read out.
+
+    The frozen fixtures were taken from `SpokenRef.t_start`, so scoring latency
+    straight off `t` measured from before the verse number was even spoken. That
+    is 1.2-1.6 s of phantom latency per reference on the real fixtures, and it
+    read as an SS-080 regression when nothing had slowed down. The caption-derived
+    path has always measured from the end of the line, so the two must agree.
+    """
+    run_dir = _write_run(tmp_path, vtt=REF_LINE_VTT, kind="auto")
+    # "john chapter three sixteen" runs 1.0 -> 3.9; the fixture records the
+    # start. The suggestion is emitted at t=6.0 in the synthetic run.
+    (run_dir / "expected_refs.json").write_text(json.dumps([{"ref": "John 3:16", "t": 1.2}]))
+    scoring.score_run_dir(run_dir)
+
+    details = json.loads((run_dir / "details.json").read_text())
+    expected = details["expected"][0]
+    assert expected["t_start"] == pytest.approx(1.2)
+    # The last word of that caption line, not the fixture's own mark.
+    assert expected["t"] == pytest.approx(3.9)
+    assert expected["latency_s"] == pytest.approx(2.1)
+
+    det = json.loads((run_dir / "metrics.json").read_text())["detection"]
+    assert det["latency_median_s"] == pytest.approx(2.1)
+    assert det["latency_mark"]
+
+
+def test_fixture_may_state_the_spoken_end_outright(tmp_path):
+    """An explicit `t_end` wins over the caption-derived one (SS-083)."""
+    run_dir = _write_run(tmp_path, vtt=REF_LINE_VTT, kind="auto")
+    (run_dir / "expected_refs.json").write_text(
+        json.dumps([{"ref": "John 3:16", "t": 1.2, "t_end": 3.0}])
+    )
+    scoring.score_run_dir(run_dir)
+    expected = json.loads((run_dir / "details.json").read_text())["expected"][0]
+    assert expected["t"] == pytest.approx(3.0)
+    assert expected["latency_s"] == pytest.approx(3.0)

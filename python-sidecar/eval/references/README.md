@@ -32,6 +32,14 @@ round that lets a precision change be measured honestly.
 `t` and `ref` are what the scorer reads; `verse_end` is supported for ranges. The rest is
 provenance, ignored by the loader and kept so a correction can be audited:
 
+**`t` is where the reference *starts* being read out** — the start of the caption line it was
+spoken in, which is what these files were frozen from. The scorer needs the other end as well,
+since "spoken → card" is counted from the moment the verse number has actually been said: it
+recovers that from the captions (the end of the same line), matching what the caption-derived
+path has always measured. Give `t_end` to state it outright for an entry whose captions cannot
+supply it. SS-083: before that recovery existed the single mark was used for both ends, which
+added 1.2–1.6 s of phantom latency per reference and collapsed the reference-span WER window.
+
 | field | meaning |
 | --- | --- |
 | `status` | `confirmed`, `confirmed-uncertain`, `corrected`, `range-missed` |
