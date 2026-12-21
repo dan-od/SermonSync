@@ -36,4 +36,10 @@ export interface SuggestionCard {
   /** epoch ms at ingest/creation time; used for chronological deck ordering */
   createdAt?: number;
   pinned?: boolean;
+  /**
+   * SS-082: raised from interim transcription text and not yet confirmed by a
+   * final. Only a still-provisional card can be retracted, so a card the
+   * operator has pinned, sent or edited is never taken away under them.
+   */
+  provisional?: boolean;
 }

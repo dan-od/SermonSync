@@ -61,7 +61,7 @@ _REF_STR = re.compile(r"^(?P<book>.+?)\s+(?P<ch>\d+)(?::(?P<v>\d+)(?:-(?P<e>\d+)
 
 def expected_from_json(path: Path) -> list[Expected]:
     out = []
-    for item in json.loads(path.read_text()):
+    for item in json.loads(path.read_text(encoding="utf-8")):
         if "ref" in item:
             m = _REF_STR.match(item["ref"].strip())
             if not m:

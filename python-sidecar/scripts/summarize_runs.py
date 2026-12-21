@@ -43,7 +43,7 @@ def main() -> int:
         path = run / "metrics.json" if run.is_dir() else run
         if not path.exists():
             continue
-        m = json.loads(path.read_text())
+        m = json.loads(path.read_text(encoding="utf-8"))
         rows.append(["—" if (v := get(m)) is None else str(v) for _, get in COLUMNS])
     names = [name for name, _ in COLUMNS]
     if args.csv:

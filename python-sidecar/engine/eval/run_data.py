@@ -67,9 +67,11 @@ class Run:
 
 def load_run(run_dir: str | Path) -> Run:
     run_dir = Path(run_dir)
-    meta = json.loads((run_dir / "meta.json").read_text())
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     events = [
-        json.loads(line) for line in (run_dir / "events.jsonl").read_text().splitlines() if line
+        json.loads(line)
+        for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        if line
     ]
     req = meta.get("request", {})
     start = float(req.get("start") or 0.0)
