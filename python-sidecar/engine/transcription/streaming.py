@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 import time
 
 from ws_hub import manager
@@ -89,6 +91,19 @@ HALLUCINATION_PREFIXES = ("subtitles by", "captions by", "transcription by", "tr
 # 13,435 real words. A no_speech_prob/avg_logprob rule did far worse
 # (3 caught, 2.2% of real words lost): most hallucinations score as speech.
 # faster-whisper already skips segments with no_speech > 0.6 and logprob < -1.
+# SS-084: seconds of the previous chunk carried into the next. 0.75 s on
+# measurement: over five paired runs on three clips (the SS-083 anchor, the
+# Christmas and Monday reference clips) reference recall was higher with it on
+# in every pair — 38/60 to 46/60 on the two clips run twice — and wrong verses
+# halved, 8 to 4. It is close to free on Metal: 13-16% more audio per chunk
+# cost no measurable extra inference time, because per-call overhead dominates
+# at this chunk size. Unmeasured on the faster-whisper CPU int8 fallback, where
+# it may not be; SERMONSYNC_CHUNK_OVERLAP=0 turns it off.
+DEFAULT_CHUNK_OVERLAP = 0.75
+# How many of the previous chunk's trailing words to keep for the
+# overlap de-duplicator. One second of speech is ~3 words; 16 is generous
+# headroom and bounds the comparison.
+OVERLAP_TAIL_WORDS = 16
 SHORT_CHUNK_SECONDS = 1.2
 SHORT_CHUNK_MAX_WORDS = 2
 
@@ -119,6 +134,55 @@ except ImportError:  # pragma: no cover
     np = None
 
 
+def _env_overlap_seconds() -> float:
+    """SS-084: `SERMONSYNC_CHUNK_OVERLAP`, the chunk-seam overlap in seconds.
+
+    DEFAULT_CHUNK_OVERLAP unless set; `0` turns the overlap off.
+    """
+    raw = os.environ.get("SERMONSYNC_CHUNK_OVERLAP", "").strip()
+    if not raw:
+        return DEFAULT_CHUNK_OVERLAP
+    try:
+        return max(0.0, min(float(raw), 3.0))
+    except ValueError:
+        logger.warning("ignoring SERMONSYNC_CHUNK_OVERLAP=%r: not a number", raw)
+        return DEFAULT_CHUNK_OVERLAP
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[\w']+", text.lower())
+
+
+def strip_overlap_repeat(prev_tail: str, text: str, max_words: int = OVERLAP_TAIL_WORDS) -> str:
+    """Drop from `text` the leading words it repeats from `prev_tail`.
+
+    SS-084: with a chunk overlap the next chunk re-transcribes the last
+    fraction of a second of the previous one, so its first words are usually
+    ones already shown. Matching is on words with punctuation and case
+    stripped, because the two passes see different amounts of context and
+    rarely punctuate the seam the same way. The longest match wins, so a
+    repeat that the second pass heard more of is still removed whole.
+    """
+    tail_words = _words(prev_tail)[-max_words:]
+    new_words = _words(text)
+    if not tail_words or not new_words:
+        return text
+    best = 0
+    for k in range(min(len(tail_words), len(new_words), max_words), 0, -1):
+        if tail_words[-k:] == new_words[:k]:
+            best = k
+            break
+    if best == 0:
+        return text
+    # Walk the original string past `best` words, keeping its own spacing.
+    cut = 0
+    for seen, m in enumerate(re.finditer(r"[\w']+", text), start=1):
+        cut = m.end()
+        if seen == best:
+            break
+    return text[cut:].lstrip(" ,.;:-\u2014")
+
+
 def pcm16_to_float(data: bytes):
     """Convert little-endian 16-bit PCM bytes to a float32 array in [-1, 1]."""
     if np is None:  # pragma: no cover
@@ -140,6 +204,7 @@ class StreamingTranscriber:
         partial_interval: float = 0.6,  # was 1.0; faster visual feedback
         partial_min_seconds: float = 0.8,
         partial_max_seconds: float = 3.0,
+        chunk_overlap_seconds: float | None = None,
     ) -> None:
         self.sample_rate = sample_rate
         # Cut where the speaker pauses, never on a blind timer. Capture feeds
@@ -170,6 +235,17 @@ class StreamingTranscriber:
         # uncapped window re-transcribes up to max_chunk_seconds every second —
         # ~78% of a core sustained. The interim line only needs recent words.
         self.partial_max_seconds = partial_max_seconds
+        # SS-084: carry this much of the end of each chunk into the next, so a
+        # word cut in half at a ceiling cut is transcribed whole by the second
+        # pass, and strip the words the second pass repeats. See
+        # DEFAULT_CHUNK_OVERLAP for the measurement that set the default.
+        self.chunk_overlap_seconds = (
+            _env_overlap_seconds() if chunk_overlap_seconds is None else chunk_overlap_seconds
+        )
+        # Bytes at the FRONT of _buf already transcribed by the previous chunk:
+        # inference reads them again, the readiness checks do not count them.
+        self._overlap_bytes = 0
+        self._overlap_tail = ""  # the previous chunk's last words, for dedupe
         self._last_partial_ts = 0.0
         # SS-077: interims run on a small dedicated model, not the main one.
         # Measured on the Selman sermon (420 s, large-v3-turbo, faster-whisper
@@ -248,6 +324,7 @@ class StreamingTranscriber:
         if len(self._buf) > max_bytes:
             dropped = len(self._buf) - max_bytes
             del self._buf[:dropped]
+            self._overlap_bytes = max(0, self._overlap_bytes - dropped)
             start = self._buf_offset
             self._buf_offset += dropped
             tap.emit("chunk_drop", reason="trim", byte_start=start, byte_end=start + dropped)
@@ -280,6 +357,8 @@ class StreamingTranscriber:
         self._final_pending = False
         self._buf.clear()
         self._buf_offset = self._fed_bytes
+        self._overlap_bytes = 0
+        self._overlap_tail = ""
         self._first_chunk_ts = None
         self._last_feed_ts = None
         logger.info("streaming transcriber stopped")
@@ -291,6 +370,8 @@ class StreamingTranscriber:
         self._final_tail = ""
         self._buf.clear()
         self._buf_offset = self._fed_bytes
+        self._overlap_bytes = 0
+        self._overlap_tail = ""
         self._first_chunk_ts = None
         self._last_feed_ts = None
         self._last_partial_ts = 0.0
@@ -300,7 +381,14 @@ class StreamingTranscriber:
         return self._fed_bytes
 
     def _buffered_seconds(self) -> float:
-        return len(self._buf) / (self.sample_rate * 2)
+        """Seconds of *new* speech buffered.
+
+        SS-084: the overlap carried over from the previous chunk is already
+        transcribed, so it must not count towards min_flush_seconds or the
+        ceiling — otherwise every cut would arrive an overlap early and, worse,
+        a buffer holding nothing but the overlap would look flushable.
+        """
+        return max(0, len(self._buf) - self._overlap_bytes) / (self.sample_rate * 2)
 
     def _expire_stale_buffer(self, now: float | None = None) -> None:
         if self._last_feed_ts is None:
@@ -312,6 +400,8 @@ class StreamingTranscriber:
             start, n = self._buf_offset, len(self._buf)
             self._buf.clear()
             self._buf_offset = self._fed_bytes
+            self._overlap_bytes = 0
+            self._overlap_tail = ""
             if n:
                 tap.emit("chunk_drop", reason="stale_drop", byte_start=start, byte_end=start + n)
             self._first_chunk_ts = None
@@ -458,8 +548,19 @@ class StreamingTranscriber:
                     reason = self._cut_reason()
                     last_feed_ts = self._last_feed_ts
                     chunk = bytes(self._buf)
-                    self._buf.clear()
-                    self._buf_offset = self._fed_bytes
+                    overlap_in = self._overlap_bytes
+                    # SS-084: keep the tail of this chunk as the head of the
+                    # next one instead of clearing outright, so a word the cut
+                    # split is whole in the following pass.
+                    keep = int(self.chunk_overlap_seconds * self.sample_rate * 2) & ~1
+                    keep = min(keep, len(chunk))
+                    if keep:
+                        self._buf[:] = chunk[-keep:]
+                        self._buf_offset = self._fed_bytes - keep
+                    else:
+                        self._buf.clear()
+                        self._buf_offset = self._fed_bytes
+                    self._overlap_bytes = keep
                     received_ts = self._first_chunk_ts or cut_ts
                     self._first_chunk_ts = None
                     self._chunk_seq += 1
@@ -481,7 +582,8 @@ class StreamingTranscriber:
                     ) - _hangover_seconds()
                     try:
                         await self._infer_and_emit(
-                            chunk, received_ts, self._chunk_seq, cut_ts, speech_end_ts
+                            chunk, received_ts, self._chunk_seq, cut_ts, speech_end_ts,
+                            overlap_bytes=overlap_in,
                         )
                     finally:
                         self._final_pending = False
@@ -632,6 +734,7 @@ class StreamingTranscriber:
         seq: int = 0,
         cut_ts: float | None = None,
         speech_end_ts: float | None = None,
+        overlap_bytes: int = 0,
     ) -> None:
         epoch = self._epoch
         audio = pcm16_to_float(pcm)
@@ -694,12 +797,28 @@ class StreamingTranscriber:
                     for seg in segments
                 ],
             )
+        # SS-084: when this chunk opened with audio the previous one already
+        # transcribed, its first words are usually a repeat. Only the first
+        # surviving segment can hold them — the overlap is under a second and
+        # segments are phrase-sized.
+        prev_tail = self._overlap_tail
+        pending_overlap = overlap_bytes > 0 and bool(prev_tail)
+        if self.chunk_overlap_seconds > 0 and not stale:
+            spoken = " ".join(
+                seg["text"] for seg in segments if seg["text"] and not seg.get("dropped")
+            )
+            self._overlap_tail = spoken or self._overlap_tail
         for seg in segments:
             # Re-checked per segment: a reset can land during any await below.
             if epoch != self._epoch:
                 return
             if not seg["text"] or seg.get("dropped"):
                 continue
+            if pending_overlap:
+                pending_overlap = False
+                seg["text"] = strip_overlap_repeat(prev_tail, seg["text"])
+                if not seg["text"]:
+                    continue
             self._final_tail = (self._final_tail + " " + seg["text"])[-FINAL_TAIL_CHARS * 2:]
             payload = {
                 "type": "transcription",

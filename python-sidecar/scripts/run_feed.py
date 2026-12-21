@@ -77,6 +77,11 @@ def main() -> int:
     parser.add_argument("--set", action="append", default=[], metavar="TARGET.ATTR=VALUE")
     parser.add_argument("--monitor", action="store_true", help="play the audio out loud")
     parser.add_argument("--sample-rate", type=int, default=48000, help="device rate to emulate")
+    parser.add_argument(
+        "--vad-sensitivity",
+        type=float,
+        help="VAD sensitivity to run at; default is the shipped app's own",
+    )
     args = parser.parse_args()
 
     body = lookup(args.source)
@@ -89,6 +94,7 @@ def main() -> int:
     body["monitor"] = args.monitor
     body["sample_rate"] = args.sample_rate
     body["overrides"] = {k: parse_value(v) for k, v in (item.split("=", 1) for item in args.set)}
+    body["vad_sensitivity"] = args.vad_sensitivity
     status = http(args.base, "POST", "/api/audio/test-feed", body)
     print(f"started: {body}", flush=True)
     last = None

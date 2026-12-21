@@ -27,6 +27,14 @@ from pathlib import Path
 
 logger = logging.getLogger("sermonsync.audio.vad")
 
+# SS-084: the one shipped default, so the sidecar, a fresh operator console
+# and an eval run all start from the same sensitivity. The UI store's default
+# (src/stores/audioStore.ts) must match this number; the console pushes its
+# persisted value over this one as soon as the pipeline is ready, which is why
+# an eval run — which has no console — used to sit on whatever the data
+# directory happened to hold instead. See engine/eval/feed.py.
+DEFAULT_SENSITIVITY = 0.5
+
 
 def sensitivity_to_threshold(sensitivity: float) -> float:
     """Map sensitivity (0..1) to an RMS speech threshold.
@@ -46,7 +54,7 @@ class EnergyVAD:
 
     def __init__(
         self,
-        sensitivity: float = 0.5,
+        sensitivity: float = DEFAULT_SENSITIVITY,
         hangover_frames: int | None = None,
         window_frames: int = 150,  # ~3 s at 20 ms/frame
         noise_ratio: float = 3.0,
@@ -164,7 +172,7 @@ class SileroVAD:
     def __init__(
         self,
         session,
-        sensitivity: float = 0.5,
+        sensitivity: float = DEFAULT_SENSITIVITY,
         hangover_ms: float = 300.0,
         sample_rate: int = 16000,
     ) -> None:
