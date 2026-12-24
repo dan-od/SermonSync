@@ -127,6 +127,40 @@ def apply_overrides(overrides: dict) -> list[tuple[object, str, object]]:
     return undo
 
 
+def apply_sensitivity(sensitivity: float | None) -> list[tuple[object, str, object]]:
+    """Put the VAD on the sensitivity an operator's app would be using.
+
+    SS-084: a run has no operator console, and the console is what pushes the
+    persisted sensitivity into the sidecar (src/app/useAudioPipeline.ts). A
+    run therefore inherited whatever its SERMONSYNC_DATA_DIR held — for a
+    scratch directory, nothing at all — so eval numbers were not measured at
+    the setting operators get. Default to the shipped one; pass a value to
+    reproduce a console that has been tuned away from it.
+
+    Goes through set_sensitivity rather than assigning `threshold`, so the two
+    cannot disagree: a run that set the threshold by hand still reported the
+    sensitivity it was not using.
+    """
+    from ..audio import vad
+
+    detector = vad.get_detector()
+    target = vad.DEFAULT_SENSITIVITY if sensitivity is None else max(0.0, min(1.0, sensitivity))
+    before = getattr(detector, "sensitivity", None)
+    if before is None or abs(before - target) < 1e-9:
+        return []
+    vad.set_sensitivity(target)
+    return [(_SensitivityUndo(), "value", before)]
+
+
+class _SensitivityUndo:
+    """restore_overrides setattr target that puts the sensitivity back."""
+
+    def __setattr__(self, _name: str, value: object) -> None:
+        from ..audio import vad
+
+        vad.set_sensitivity(float(value))
+
+
 def restore_overrides(undo: list[tuple[object, str, object]]) -> None:
     for target, attr, value in reversed(undo):
         setattr(target, attr, value)
@@ -168,6 +202,7 @@ def _pipeline_config() -> dict:
             k: getattr(st, k)
             for k in (
                 "max_chunk_seconds",
+                "chunk_overlap_seconds",
                 "max_buffer_seconds",
                 "min_flush_seconds",
                 "silence_flush_seconds",
@@ -279,6 +314,7 @@ class FeedController:
         overrides: dict | None = None,
         score: bool = True,
         captions_human: bool = False,
+        vad_sensitivity: float | None = None,
     ) -> dict:
         if self.active:
             raise FeedBusyError("a test feed is already running")
@@ -295,6 +331,7 @@ class FeedController:
             "overrides": overrides or {},
             "score": score,
             "captions_human": captions_human,
+            "vad_sensitivity": vad_sensitivity,
         }
         self.state, self.title, self.error = "loading", None, None
         self.run_dir, self.report_path = None, None
@@ -425,7 +462,8 @@ class FeedController:
             self.title = prepared.title
             await self._broadcast()
             await self._prepare_pipeline()
-            undo = apply_overrides(req["overrides"])
+            undo = apply_sensitivity(req.get("vad_sensitivity"))
+            undo += apply_overrides(req["overrides"])
 
             stamp = time.strftime("%Y%m%d-%H%M%S")
             slug = fs.slugify(req.get("label") or prepared.title, 40)

@@ -475,3 +475,72 @@ def test_a_cut_is_either_a_pause_or_the_ceiling():
     assert ceiling["buffered"] == 7.0
     # A second past the 6 s ceiling means the loop was busy for that second.
     assert ceiling["waited_ms"] == pytest.approx(1000.0, abs=1.0)
+
+
+# --- SS-084: chunk-seam overlap -------------------------------------------
+
+
+def test_chunk_overlap_ships_on_and_can_be_switched_off(monkeypatch):
+    monkeypatch.delenv("SERMONSYNC_CHUNK_OVERLAP", raising=False)
+    st = streaming.StreamingTranscriber()
+    assert st.chunk_overlap_seconds == streaming.DEFAULT_CHUNK_OVERLAP > 0
+    monkeypatch.setenv("SERMONSYNC_CHUNK_OVERLAP", "0")
+    assert streaming.StreamingTranscriber().chunk_overlap_seconds == 0.0
+    monkeypatch.setenv("SERMONSYNC_CHUNK_OVERLAP", "0.4")
+    assert streaming.StreamingTranscriber().chunk_overlap_seconds == 0.4
+    # A typo must not silently disable a shipped default.
+    monkeypatch.setenv("SERMONSYNC_CHUNK_OVERLAP", "nonsense")
+    assert (
+        streaming.StreamingTranscriber().chunk_overlap_seconds
+        == streaming.DEFAULT_CHUNK_OVERLAP
+    )
+
+
+def test_the_carried_over_overlap_does_not_count_as_new_speech():
+    """Otherwise every cut lands an overlap early, and a buffer holding only
+    the overlap looks flushable with nothing new in it at all."""
+    st = streaming.StreamingTranscriber(sample_rate=16000, chunk_overlap_seconds=1.0)
+    st._running = True
+    st._buf.extend(b"\x00\x00" * 16000)  # 1 s, all of it carried over
+    st._overlap_bytes = 16000 * 2
+    assert st._buffered_seconds() == 0.0
+    assert st._ready_to_infer(now=time.time()) is False
+
+    st.feed(b"\x00\x00" * int(16000 * 5.5))
+    assert st._buffered_seconds() == pytest.approx(5.5)
+    assert st._cut_reason() == "pause"  # 6.5 s buffered, but only 5.5 s new
+
+
+def test_a_cut_keeps_the_tail_as_the_head_of_the_next_chunk():
+    st = streaming.StreamingTranscriber(sample_rate=16000, chunk_overlap_seconds=0.5)
+    st._running = True
+    st.feed(b"\x01\x01" * int(16000 * 3.0))
+    chunk = bytes(st._buf)
+
+    keep = int(0.5 * 16000 * 2)
+    st._buf[:] = chunk[-keep:]
+    st._overlap_bytes = keep
+    assert len(st._buf) == keep
+    assert bytes(st._buf) == chunk[-keep:]
+    # And the next trim eats the carried-over audio first, never leaving a
+    # byte count that claims more overlap than the buffer holds.
+    st.feed(b"\x02\x02" * int(16000 * st.max_buffer_seconds))
+    assert st._overlap_bytes == 0
+
+
+@pytest.mark.parametrize(
+    "prev, text, expected",
+    [
+        # The plain case: the second pass re-reads the last three words.
+        ("to know the mysteries of the kingdom", "of the kingdom Matthew 13", "Matthew 13"),
+        # Punctuation and case differ between passes; the words still match.
+        ("for God so loved the world,", "The world that he gave", "that he gave"),
+        # Nothing in common: left alone.
+        ("and he said unto them", "verily verily I say", "verily verily I say"),
+        # The whole segment is a repeat.
+        ("the kingdom of heaven", "kingdom of heaven", ""),
+        ("", "anything at all", "anything at all"),
+    ],
+)
+def test_the_overlap_dedupe_drops_only_the_repeated_words(prev, text, expected):
+    assert streaming.strip_overlap_repeat(prev, text) == expected

@@ -28,7 +28,9 @@ async def start_pipeline() -> "asyncio.Task":
     from engine.audio.state import audio_state
     from engine.config.store import get_store
 
-    saved_vad_sensitivity = float(get_store().get_setting("vad_sensitivity", 0.5))
+    saved_vad_sensitivity = float(
+        get_store().get_setting("vad_sensitivity", vad.DEFAULT_SENSITIVITY)
+    )
     saved_vad_sensitivity = max(0.0, min(1.0, saved_vad_sensitivity))
     vad.set_sensitivity(saved_vad_sensitivity)
     audio_state.vad_sensitivity = saved_vad_sensitivity

@@ -312,3 +312,63 @@ def test_ss080_stale_chapter_change_emits_nothing_and_stops_carrying():
     assert [r.reference for r in tracker.feed(
         "look at verse 45 also", 3860.0, 3862.0
     )] == ["Exodus 12:45"]
+
+
+def test_ss084_a_book_stranded_at_a_chunk_seam_never_carries_another_book():
+    """The chapter lost at a chunk seam must not become the previous book's.
+
+    From the SS-083 eval run: "...to know the mysteries of the kingdom,
+    Matthew | 13 and verse 11" was cut between fragments at exactly
+    "Matthew | 13", and the ASR dropped the "13". The stranded "Matthew"
+    parsed to nothing at all, so the bare "verse 11" that followed was read
+    as a same-chapter carry from the Genesis 21 passage being read before it
+    — losing Matthew 13:11 *and* emitting a confident Genesis 21:11 at the
+    same moment. A book we heard with a chapter we did not is a move to an
+    unknown passage; the only safe answer is silence.
+    """
+    tracker = ReferenceTracker()
+    assert [r.reference for r in tracker.feed(
+        "Genesis 21 verse 1 and the Lord visited Sarah", 154.0, 157.0
+    )] == ["Genesis 21:1"]
+
+    assert tracker.feed("to know the mysteries of the kingdom Matthew", 446.0, 449.0) == []
+    assert tracker.feed("and verse 11.", 449.0, 450.0) == []
+
+
+def test_ss084_the_chapter_arriving_in_the_next_fragment_still_resolves():
+    """Same seam, but the ASR kept the "13": the window re-reads both halves."""
+    tracker = ReferenceTracker()
+    tracker.feed("Genesis 21 verse 1 and the Lord visited Sarah", 154.0, 157.0)
+    tracker.feed("to know the mysteries of the kingdom Matthew", 446.0, 449.0)
+    got = tracker.feed("13 and verse 11.", 449.0, 450.0)
+    assert [r.reference for r in got] == ["Matthew 13:11"]
+
+
+def test_ss084_a_book_named_in_passing_costs_the_next_bare_verse():
+    """The documented price of the fix: a passing mention silences a carry.
+
+    A book named in passing while another passage is being read is
+    indistinguishable, from the text alone, from a book whose chapter was
+    lost at a seam. Both reset the context to the named book with no chapter,
+    so a following bare "verse N" emits nothing rather than guessing. That
+    costs a card the old code would have got right here — and is the same
+    rule that stops it inventing Genesis 21:11 in the test above. Naming the
+    chapter ("Genesis 21 verse 2") or re-reading the book brings it back.
+    """
+    tracker = ReferenceTracker()
+    tracker.feed("Genesis 21 verse 1 and the Lord visited Sarah", 100.0, 103.0)
+    tracker.feed("as Matthew also tells us", 110.0, 112.0)
+    assert tracker.feed("look at verse 2 and Sarah conceived", 115.0, 118.0) == []
+
+    # Naming the passage again restores it.
+    assert [r.reference for r in tracker.feed(
+        "back to Genesis 21 verse 2 and Sarah conceived", 120.0, 123.0
+    )] == ["Genesis 21:2"]
+
+
+def test_ss084_a_bare_verse_still_carries_when_no_book_intervenes():
+    """The ordinary same-chapter carry is untouched."""
+    tracker = ReferenceTracker()
+    tracker.feed("Genesis 21 verse 1 and the Lord visited Sarah", 100.0, 103.0)
+    got = tracker.feed("look at verse 2 and Sarah conceived", 115.0, 118.0)
+    assert [r.reference for r in got] == ["Genesis 21:2"]
