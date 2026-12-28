@@ -33,6 +33,14 @@ rm -rf "$out/sidecar" "$out/whisper"
 mkdir -p "$out/whisper"
 cp -r dist/sidecar "$out/sidecar"
 
+# Both directories are tracked by a .gitkeep placeholder with their contents
+# gitignored, which is what lets `npm run tauri dev` build from a fresh clone
+# with no packaging step: the Tauri config maps both as resource paths, and a
+# missing directory fails even `cargo check`. The rm -rf above takes the
+# placeholders with it, so put them back -- otherwise this script leaves two
+# deletions in `git status`, and committing those breaks fresh-clone dev again.
+touch "$out/sidecar/.gitkeep" "$out/whisper/.gitkeep"
+
 # Stage the base model once in HF cache layout (download_root-compatible).
 .build-venv/bin/python - "$out/whisper" <<'PY'
 import sys
