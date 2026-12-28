@@ -1,6 +1,7 @@
 import { useProjectorStore, useScriptureNavigatorStore, useSuggestionStore, useTranscriptionStore } from "../stores";
 import { type ProjectorSlide, type SuggestionCard } from "../types/state";
 import { formatReference, toSlide } from "./helpers";
+import { useOutputTargets } from "./useOutputTargets";
 import { passageLibrary } from "./passageLibrary";
 
 export function useSuggestionHandlers(setWorkspaceTab: (tab: "suggestions") => void) {
@@ -8,7 +9,7 @@ export function useSuggestionHandlers(setWorkspaceTab: (tab: "suggestions") => v
   const addCards = useSuggestionStore((s) => s.addCards);
   const updateCardStatus = useSuggestionStore((s) => s.updateStatus);
   const setPreviewSlide = useProjectorStore((s) => s.setPreview);
-  const sendLiveSlide = useProjectorStore((s) => s.sendLive);
+  const { sendLive: sendLiveSlide } = useOutputTargets();
   const openReference = useScriptureNavigatorStore((s) => s.openReference);
 
   const addManualTranscript = (text: string) => {

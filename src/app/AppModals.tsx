@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useState } from "react";
 import { NotesModal } from "../components/NotesModal";
 import { setVadSensitivity } from "../lib/sidecarClient";
-import { useAudioStore, useConfigStore, useProjectorStore, useSessionStore, useSuggestionStore, useTranscriptionStore } from "../stores";
+import { useAudioStore, useConfigStore, useSessionStore, useSuggestionStore, useTranscriptionStore } from "../stores";
+import { useOutputTargets } from "./useOutputTargets";
 import { type LibraryScheduleItem } from "./types";
 import { LazyPanelFallback } from "./LazyPanelFallback";
 import { CueProjectionModal, DownloadAppPresetsModal, SessionSummaryPanel, SettingsPanel } from "./lazyPanels";
@@ -41,7 +42,7 @@ export function AppModals({
   const setTheme = useConfigStore((s) => s.setTheme);
   const transcripts = useTranscriptionStore((s) => s.timeline);
   const cards = useSuggestionStore((s) => s.cards);
-  const sendLiveSlide = useProjectorStore((s) => s.sendLive);
+  const { sendLive: sendLiveSlide } = useOutputTargets();
   const sessionStatus = useSessionStore((s) => s.status);
   const sessionId = useSessionStore((s) => s.id);
   const closeNotesModal = useCallback(() => setIsNotesOpen(false), [setIsNotesOpen]);

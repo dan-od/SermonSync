@@ -3,6 +3,7 @@ import type { LibraryNavigationHandler, LibraryTab, ScriptureSearchMode } from "
 import { useProjectorStore } from "../stores";
 import { type Song } from "../stores/songStore";
 import { type ProjectorSlide } from "../types/state";
+import { useOutputTargets } from "./useOutputTargets";
 import { type LibraryScheduleItem } from "./types";
 import { LazyPanelFallback } from "./LazyPanelFallback";
 import { LocalLibrarySearch } from "./LocalLibrarySearch";
@@ -48,7 +49,7 @@ export function useLibraryPanels({
   const liveMedia = useProjectorStore((s) => s.liveMedia);
   const setPreviewSlide = useProjectorStore((s) => s.setPreview);
   const setPreviewMedia = useProjectorStore((s) => s.setPreviewMedia);
-  const sendLiveSlide = useProjectorStore((s) => s.sendLive);
+  const { sendLive: sendLiveSlide } = useOutputTargets();
   const sendLiveMedia = useProjectorStore((s) => s.sendLiveMedia);
   const handleNavigationHandlerChange = useCallback((handler: LibraryNavigationHandler | null) => {
     libraryNavigationRef.current = handler;

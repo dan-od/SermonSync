@@ -21,6 +21,8 @@ from api.bible import router as bible_router
 from api.camera import router as camera_router
 from api.engine import router as engine_router
 from api.groq import router as groq_router
+from api.output import page_router as overlay_page_router
+from api.output import router as output_router
 from api.pipeline import router as pipeline_router
 from api.presets import router as presets_router
 from api.session import router as session_router
@@ -102,6 +104,9 @@ app.include_router(presets_router)
 app.include_router(units_router)
 app.include_router(settings_router)
 app.include_router(groq_router)
+app.include_router(output_router)
+# SS-088: operator-facing, so it keeps the short root path rather than /api.
+app.include_router(overlay_page_router)
 
 # SS-072: dev-only live-feed test harness (file/YouTube -> live pipeline).
 from engine.eval.feed import dev_feed_enabled  # noqa: E402
