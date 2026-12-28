@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { IconMonitor, IconTrash, IconUpload } from "../icons";
+import { OverlayOutputCard } from "./OverlayOutputCard";
 import { InfoBanner, RadioCardGroup, SectionIntro, SelectRow, SettingsCard, TextRow, ToggleRow } from "../primitives";
 import { closeProjectorOutput, discoverDisplays, openProjectorOutput } from "../../../lib/projectorOutput";
 import { isVideoDataUrl, resolvePlayableVideoSrc } from "../../../lib/media";
@@ -212,6 +213,8 @@ export function DisplayMiddlewareTab({ panelState, onPanelChange }: DisplayMiddl
           </div>
         ) : null}
       </SettingsCard>
+
+      <OverlayOutputCard />
 
       <SettingsCard icon={<IconMonitor />} title="Middleware Outputs" subtitle="All can run simultaneously alongside standalone mode">
         <ToggleRow
