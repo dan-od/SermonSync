@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "externalBin": [],
+    "resources": {
+      "resources/media-engine/": "media-engine/",
+      "resources/sidecar/": "sidecar/",
+      "resources/whisper/": "whisper/"
+    }
+  }
+}

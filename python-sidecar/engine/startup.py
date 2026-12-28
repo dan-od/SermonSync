@@ -53,9 +53,12 @@ async def start_pipeline() -> "asyncio.Task":
         apply_persisted_interim_stage0,
         apply_persisted_spoken_only,
     )
+    from engine.transcription.streaming import apply_persisted_cue_decode
 
     apply_persisted_spoken_only()
     apply_persisted_interim_stage0()
+    # SS-087: the book-name cue decode, off unless it was turned on.
+    apply_persisted_cue_decode()
     status_task = asyncio.create_task(status_emitter())
     return status_task
 

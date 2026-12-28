@@ -210,9 +210,20 @@ pub(crate) fn spawn_sidecar(
         })
     };
 
-    // Linux and Windows ship the sidecar as an unpacked onedir resource (no
-    // per-launch extraction); macOS uses the externalBin.
-    #[cfg(all(not(debug_assertions), target_os = "linux"))]
+    // Every platform ships the sidecar as an unpacked onedir resource (no
+    // per-launch extraction).
+    //
+    // SS-087: macOS used to take `app.shell().sidecar("python-sidecar")`,
+    // which resolves to binaries/python-sidecar-aarch64-apple-darwin — a
+    // 985-byte /bin/sh dev shim that walks up the filesystem looking for the
+    // repository's own python-sidecar/main.py and runs it under system
+    // python3. On an installed Mac there is no repository to find, so the
+    // release app could never start its sidecar at all; on a dev machine it
+    // ran the source tree under macOS's Python 3.9. It also passed neither
+    // SERMONSYNC_DATA_DIR nor SERMONSYNC_WHISPER_DIR, so the sidecar would
+    // have tried to write app.db inside the bundle. The arm below is the one
+    // Linux and Windows already use.
+    #[cfg(all(not(debug_assertions), any(target_os = "linux", target_os = "macos")))]
     let sidecar_result = {
         let data_dir = app.path().app_data_dir()?.join("sidecar-data");
         let resources = app.path().resource_dir()?;
@@ -255,16 +266,6 @@ pub(crate) fn spawn_sidecar(
             .spawn()
             .map_err(|error| error.to_string())
     };
-
-    #[cfg(all(not(debug_assertions), target_os = "macos"))]
-    let sidecar_result = app
-        .shell()
-        .sidecar("python-sidecar")
-        .map(|command| command.env("SERMONSYNC_VIDEO_CACHE_DIR", &video_cache_dir)
-            .env("SERMONSYNC_MANAGED_VIDEO_DIR", &managed_video_dir)
-            .env("SERMONSYNC_MANAGED_AUDIO_DIR", &managed_audio_dir))
-        .and_then(|command| command.spawn())
-        .map_err(|error| error.to_string());
 
     // Development runs use the current Python source so audio fixes
     // are exercised immediately; release builds use the bundled sidecar.

@@ -13,11 +13,13 @@ from typing import Any
 
 from engine.config.store import get_store
 from engine.matching.orchestrator import (
+    CUE_DECODE_SETTING,
     INTERIM_STAGE0_SETTING,
     SPOKEN_ONLY_SETTING,
     get_orchestrator,
     setting_as_bool,
 )
+from engine.transcription.streaming import streaming_transcriber
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -59,4 +61,7 @@ def put_setting(req: SettingUpdate) -> dict:
     elif req.key == INTERIM_STAGE0_SETTING:
         # SS-082: takes effect on the next interim pass.
         get_orchestrator().interim_stage0 = setting_as_bool(req.value)
+    elif req.key == CUE_DECODE_SETTING:
+        # SS-087: takes effect on the next book name heard.
+        streaming_transcriber.cue_decode = setting_as_bool(req.value)
     return {"key": req.key, "value": req.value}

@@ -6,6 +6,7 @@ detection, Whisper streaming transcription, and the Bible database API.
 """
 
 import logging
+import multiprocessing
 import os
 import re
 import time
@@ -216,6 +217,14 @@ async def ws_audio(websocket: WebSocket) -> None:
 
 
 if __name__ == "__main__":
+    # SS-087: a frozen build re-executes this entry point for every process
+    # multiprocessing spawns (huggingface_hub fans its downloads out over a
+    # pool), and without this the child runs the whole module again — two
+    # "Started server process" lines, the Whisper configuration logged twice,
+    # two VAD builds, and on a cold model cache a third. freeze_support()
+    # makes the child run its worker and exit. It is a no-op when not frozen,
+    # so the dev path is unchanged. Must be the first statement here.
+    multiprocessing.freeze_support()
     uvicorn.run(
         app,
         host="127.0.0.1",

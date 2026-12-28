@@ -156,6 +156,47 @@ def score_run(run: Run) -> tuple[dict, dict]:
         "histogram": hist,
     }
 
+    # --- Repetition loops (SS-087) -------------------------------------------
+    # SS-082 found one looping final adding 130-150 junk words to a 10-minute
+    # run while every run still reported zero hallucinations. These count what
+    # the loop filter caught, how much of it a re-decode rescued outright, and
+    # what the extra passes cost on the clock.
+    loops = [e for e in run.events if e["type"] == "loop"]
+    recovered = [e for e in loops if e.get("recovered")]
+    kinds: dict[str, int] = {}
+    for e in loops:
+        kind = e.get("kind") or "unknown"
+        kinds[kind] = kinds.get(kind, 0) + 1
+    metrics["loops"] = {
+        "detected": len(loops),
+        "recovered": len(recovered),
+        "clipped": len(loops) - len(recovered),
+        "per_10min": per10(len(loops)),
+        "kinds": kinds,
+        "extra_inference_s": round(sum(e.get("loop_ms") or 0 for e in loops) / 1000, 1),
+    }
+    details["loops"] = [
+        {
+            "t": round(e["t"], 2), "seq": e.get("seq"), "kind": e.get("kind"),
+            "repeats": e.get("repeats"), "recovered": bool(e.get("recovered")),
+            "kept_words": e.get("kept_words"), "detail": e.get("detail"),
+        }
+        for e in loops
+    ]
+
+    # --- Book-name cue decodes (SS-087) --------------------------------------
+    # What the cue decode cost, so the gain can be weighed against it: each one
+    # is an extra final-quality pass that the chunk's own final would have done
+    # anyway, just later.
+    cues = [e for e in run.events if e["type"] == "cue_decode"]
+    used = [e for e in cues if not e.get("discarded")]
+    metrics["cue_decode"] = {
+        "count": len(used),
+        "superseded": len(cues) - len(used),
+        "per_10min": per10(len(used)),
+        "extra_inference_s": round(sum(e.get("infer_ms") or 0 for e in cues) / 1000, 1),
+    }
+
     # --- Latency and compute -------------------------------------------------
     inferences = [e for e in run.events if e["type"] == "inference"]
     partials = [e for e in run.events if e["type"] == "partial"]
@@ -442,6 +483,39 @@ def render_report(metrics: dict, details: dict) -> str:
             f"caption speech); "
             f"{wg['caption_speech_in_worship_s']} s of caption speech fell in WORSHIP overall.",
         ]
+    if metrics.get("cue_decode", {}).get("count"):
+        cm = metrics["cue_decode"]
+        lines += [
+            "",
+            "## Book-name cue decodes",
+            "",
+            f"{cm['count']} cue decodes ({cm['per_10min']} per 10 min), "
+            f"{cm['superseded']} superseded by the chunk's own final. "
+            f"They cost {cm['extra_inference_s']} s of extra inference.",
+        ]
+    if metrics.get("loops", {}).get("detected"):
+        lm = metrics["loops"]
+        lines += [
+            "",
+            "## Repetition loops",
+            "",
+            f"{lm['detected']} looping chunks ({lm['per_10min']} per 10 min): "
+            f"{lm['recovered']} fixed by a re-decode, {lm['clipped']} clipped. "
+            f"The extra passes cost {lm['extra_inference_s']} s of inference. "
+            f"Kinds: {', '.join(f'{k} {n}' for k, n in sorted(lm['kinds'].items())) or 'none'}.",
+            "",
+        ]
+        for item in details.get("loops", [])[:25]:
+            lines.append(
+                f"- {item['t']:.1f}s seq {item['seq']} {item['kind']}, "
+                f"{item['repeats']}x — "
+                + (
+                    "recovered"
+                    if item["recovered"]
+                    else f"clipped to {item['kept_words']} word(s)"
+                )
+                + f" ({item['detail']})"
+            )
     if "hallucinations" in metrics:
         hm = metrics["hallucinations"]
         lines += [
