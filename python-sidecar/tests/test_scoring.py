@@ -53,7 +53,7 @@ def _ev(kind, t, **fields):
 def _write_run(tmp_path, vtt=HUMAN_VTT, kind="human", extra_events=()):
     run = tmp_path / "run"
     run.mkdir()
-    (run / "captions.vtt").write_text(vtt)
+    (run / "captions.vtt").write_text(vtt, encoding="utf-8")
     meta = {
         "request": {
             "source": "x", "start": 0.0, "duration": 20.0, "speed": 1.0, "label": "synthetic",
@@ -63,7 +63,7 @@ def _write_run(tmp_path, vtt=HUMAN_VTT, kind="human", extra_events=()):
         "engine": {"loaded_model": "base", "device": "cpu", "compute_type": "int8"},
         "pipeline": {"vad": {"type": "SileroVAD"}},
     }
-    (run / "meta.json").write_text(json.dumps(meta))
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     events = [
         _ev("run_start", 0.0, meta=meta),
         _ev("frame_state", 0.0, is_speech=False, scene="speech", forward=False),
@@ -95,7 +95,7 @@ def _write_run(tmp_path, vtt=HUMAN_VTT, kind="human", extra_events=()):
         *extra_events,
         _ev("run_end", 25.0, frames=1000),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
     return run
 
 
@@ -106,7 +106,7 @@ def test_parse_human_vtt():
 
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "c.vtt"
-        p.write_text(path_text)
+        p.write_text(path_text, encoding="utf-8")
         c = cap.parse_vtt(p)
     assert c.kind == "human"
     assert [s.text for s in c.segments][0].startswith("Turn with me")
@@ -117,7 +117,7 @@ def test_parse_human_vtt():
 
 def test_parse_auto_vtt_keeps_only_timed_words(tmp_path):
     p = tmp_path / "auto.vtt"
-    p.write_text(AUTO_VTT)
+    p.write_text(AUTO_VTT, encoding="utf-8")
     c = cap.parse_vtt(p)
     assert c.kind == "auto"
     assert [w.text for w in c.words] == ["turn", "with", "me", "to", "romans", "8", "28"]
@@ -138,7 +138,7 @@ def test_interval_helpers():
 def test_score_synthetic_run(tmp_path):
     run_dir = _write_run(tmp_path)
     report = scoring.score_run_dir(run_dir)
-    m = json.loads((run_dir / "metrics.json").read_text())
+    m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
 
     assert report.exists()
     assert m["wer"]["primary"] == "captions"
@@ -163,13 +163,13 @@ def test_score_synthetic_run(tmp_path):
     assert m["chunks"]["histogram"]["3-4s"] == 2
     assert m["compute"]["partial_count"] == 1
     assert m["wer"]["ref_spans"]["wer"] == 0.0
-    assert "agreement with YouTube ASR" not in report.read_text()
+    assert "agreement with YouTube ASR" not in report.read_text(encoding="utf-8")
 
 
 def test_auto_captions_are_labelled_agreement(tmp_path):
     run_dir = _write_run(tmp_path, vtt=AUTO_VTT, kind="auto")
     scoring.score_run_dir(run_dir)
-    m = json.loads((run_dir / "metrics.json").read_text())
+    m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert "agreement with YouTube ASR" in m["wer"]["captions"]["label"]
     assert m["detection"]["expected"] == 1  # "romans 8 28"
 
@@ -178,9 +178,9 @@ def test_reference_txt_takes_priority_with_window(tmp_path):
     run_dir = _write_run(tmp_path)
     (run_dir / "reference.txt").write_text(
         "# window: 4-9\nFor God so loved the whole world\n"
-    )
+    , encoding="utf-8")
     scoring.score_run_dir(run_dir)
-    m = json.loads((run_dir / "metrics.json").read_text())
+    m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert m["wer"]["primary"] == "reference"
     ref = m["wer"]["reference"]
     assert ref["window"] == [4.0, 9.0]
@@ -192,9 +192,9 @@ def test_expected_refs_json_overrides_parser(tmp_path):
     run_dir = _write_run(tmp_path)
     (run_dir / "expected_refs.json").write_text(json.dumps([
         {"ref": "John 3:16", "t": 3.5}, {"ref": "Romans 8:28-30", "t": 10.0},
-    ]))
+    ]), encoding="utf-8")
     scoring.score_run_dir(run_dir)
-    det = json.loads((run_dir / "metrics.json").read_text())["detection"]
+    det = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["detection"]
     assert det["expected"] == 2 and det["found"] == 1
     assert det["recall"] == 50.0
 
@@ -204,7 +204,7 @@ def test_duplicate_suggestions_collapse(tmp_path):
         {"book": "John", "chapter": 3, "verse": 16, "stage": 2, "confidence": 0.9}]})
     run_dir = _write_run(tmp_path, extra_events=[again])
     scoring.score_run_dir(run_dir)
-    det = json.loads((run_dir / "metrics.json").read_text())["detection"]
+    det = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["detection"]
     assert det["suggestions"] == 2
 
 
@@ -245,7 +245,7 @@ FRAGMENT_VTT = "\n".join(
 def test_parse_fragment_timed_captions(tmp_path):
     """Some uploaded tracks time 2-letter fragments, not words."""
     p = tmp_path / "frag.vtt"
-    p.write_text(FRAGMENT_VTT)
+    p.write_text(FRAGMENT_VTT, encoding="utf-8")
     words = cap.parse_vtt(p).words
     assert [w.text for w in words] == ["you", "are", "good", "Ephesians", "two"]
     assert [w.t for w in words] == [1.935, 2.001, 2.068, 27.16, 27.5]
@@ -254,7 +254,7 @@ def test_parse_fragment_timed_captions(tmp_path):
 def test_precision_by_stage(tmp_path):
     run_dir = _write_run(tmp_path)
     scoring.score_run_dir(run_dir)
-    by = json.loads((run_dir / "metrics.json").read_text())["detection"]["by_stage"]
+    by = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["detection"]["by_stage"]
     assert by["0"] == {"suggestions": 1, "matched": 1, "precision": 100.0, "found": 1}
     assert by["4"]["precision"] == 0.0
 
@@ -285,17 +285,17 @@ def test_fixture_latency_is_measured_from_the_end_of_the_spoken_reference(tmp_pa
     run_dir = _write_run(tmp_path, vtt=REF_LINE_VTT, kind="auto")
     # "john chapter three sixteen" runs 1.0 -> 3.9; the fixture records the
     # start. The suggestion is emitted at t=6.0 in the synthetic run.
-    (run_dir / "expected_refs.json").write_text(json.dumps([{"ref": "John 3:16", "t": 1.2}]))
+    (run_dir / "expected_refs.json").write_text(json.dumps([{"ref": "John 3:16", "t": 1.2}]), encoding="utf-8")
     scoring.score_run_dir(run_dir)
 
-    details = json.loads((run_dir / "details.json").read_text())
+    details = json.loads((run_dir / "details.json").read_text(encoding="utf-8"))
     expected = details["expected"][0]
     assert expected["t_start"] == pytest.approx(1.2)
     # The last word of that caption line, not the fixture's own mark.
     assert expected["t"] == pytest.approx(3.9)
     assert expected["latency_s"] == pytest.approx(2.1)
 
-    det = json.loads((run_dir / "metrics.json").read_text())["detection"]
+    det = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["detection"]
     assert det["latency_median_s"] == pytest.approx(2.1)
     assert det["latency_mark"]
 
@@ -305,8 +305,8 @@ def test_fixture_may_state_the_spoken_end_outright(tmp_path):
     run_dir = _write_run(tmp_path, vtt=REF_LINE_VTT, kind="auto")
     (run_dir / "expected_refs.json").write_text(
         json.dumps([{"ref": "John 3:16", "t": 1.2, "t_end": 3.0}])
-    )
+    , encoding="utf-8")
     scoring.score_run_dir(run_dir)
-    expected = json.loads((run_dir / "details.json").read_text())["expected"][0]
+    expected = json.loads((run_dir / "details.json").read_text(encoding="utf-8"))["expected"][0]
     assert expected["t"] == pytest.approx(3.0)
     assert expected["latency_s"] == pytest.approx(3.0)

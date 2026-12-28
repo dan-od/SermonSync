@@ -202,7 +202,7 @@ def test_controller_seek_is_recorded_and_scored(tmp_path, monkeypatch):
     jumped_from = status["last_seek"]["from"]
     assert 1.0 <= jumped_from < 3.0
 
-    events = [json.loads(x) for x in (controller.run_dir / "events.jsonl").read_text().splitlines()]
+    events = [json.loads(x) for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     (seek,) = [e for e in events if e["type"] == "seek"]
     assert seek["to"] == 6.0 and seek["t"] == seek["from"] == pytest.approx(jumped_from, abs=0.01)
     end = events[-1]
@@ -228,14 +228,14 @@ def _seeked_run(tmp_path):
     """Played 0–8 s, jumped to 20 s, played 20–24 s. 8–20 s never heard."""
     run = tmp_path / "run"
     run.mkdir()
-    (run / "captions.vtt").write_text(SERMON_VTT)
+    (run / "captions.vtt").write_text(SERMON_VTT, encoding="utf-8")
     meta = {
         "request": {"source": "x", "start": 0.0, "duration": None, "speed": 1.0, "label": "s"},
         "source": {"title": "S", "captions_kind": "human", "source_id": "s"},
         "captions_file": "captions.vtt",
         "engine": {"loaded_model": "base", "device": "cpu", "compute_type": "int8"},
     }
-    (run / "meta.json").write_text(json.dumps(meta))
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     def ev(kind, t, **f):
         return {"type": kind, "t": t, "rt": t, **f}
@@ -257,7 +257,7 @@ def _seeked_run(tmp_path):
              "stage": 0, "confidence": 0.95}]}),
         ev("run_end", 24.0, frames=600, end_position=24.0, seeks=1),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
     return run
 
 
@@ -267,7 +267,7 @@ def test_scoring_skips_audio_that_was_never_played(tmp_path):
 
     run_dir = _seeked_run(tmp_path)
     scoring.score_run_dir(run_dir)
-    m = json.loads((run_dir / "metrics.json").read_text())
+    m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert m["run"]["played"] == [[0.0, 8.0], [20.0, 24.0]]
     assert m["run"]["duration_s"] == 12.0
     # 4–8 s ("open your Bibles … John") was played but never transcribed:
@@ -280,7 +280,7 @@ def test_scoring_skips_audio_that_was_never_played(tmp_path):
     assert det["expected"] == 1 and det["found"] == 1
     # VAD was open over everything played.
     assert m["vad"]["vad_open_s"] == pytest.approx(12.0)
-    assert "Seeked 1×" in (run_dir / "report.md").read_text()
+    assert "Seeked 1×" in (run_dir / "report.md").read_text(encoding="utf-8")
 
 
 # --- caption markers -------------------------------------------------------
@@ -288,7 +288,7 @@ def test_scoring_skips_audio_that_was_never_played(tmp_path):
 
 def test_markers_from_captions(tmp_path):
     path = tmp_path / "sermon.vtt"
-    path.write_text(SERMON_VTT)
+    path.write_text(SERMON_VTT, encoding="utf-8")
     captions = cap.parse_vtt(path)
     markers = source_info.caption_markers(captions)
     assert [m["reference"] for m in markers] == ["John 3:16", "Romans 8:28"]
@@ -304,7 +304,7 @@ def test_markers_from_captions(tmp_path):
 
 def test_markers_from_auto_captions_split_across_lines(tmp_path):
     path = tmp_path / "auto.vtt"
-    path.write_text(AUTO_SPLIT_VTT)
+    path.write_text(AUTO_SPLIT_VTT, encoding="utf-8")
     (marker,) = source_info.caption_markers(cap.parse_vtt(path))
     assert marker["reference"] == "Isaiah 53:5"
     assert marker["time"] == pytest.approx(1.8)  # "Isaiah"
@@ -316,7 +316,7 @@ def test_prepare_describes_source(tmp_path):
     from engine.eval.feed import FeedController
 
     wav = _write_wav(tmp_path / "Sunday.wav", seconds=2.0)
-    (tmp_path / "Sunday.vtt").write_text(SERMON_VTT)
+    (tmp_path / "Sunday.vtt").write_text(SERMON_VTT, encoding="utf-8")
     info = asyncio.run(FeedController().prepare(str(wav)))
     assert info["title"] == "Sunday"
     assert info["duration"] == pytest.approx(2.0, abs=0.01)
@@ -335,14 +335,14 @@ def test_backward_seek_scores_in_source_order(tmp_path):
 
     run = tmp_path / "run"
     run.mkdir()
-    (run / "captions.vtt").write_text(SERMON_VTT)
+    (run / "captions.vtt").write_text(SERMON_VTT, encoding="utf-8")
     meta = {
         "request": {"source": "x", "start": 20.0, "duration": None, "speed": 1.0, "label": "b"},
         "source": {"title": "B", "captions_kind": "human", "source_id": "b"},
         "captions_file": "captions.vtt",
         "engine": {},
     }
-    (run / "meta.json").write_text(json.dumps(meta))
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     def ev(kind, t, **f):
         return {"type": kind, "t": t, "rt": 0, **f}
@@ -357,9 +357,9 @@ def test_backward_seek_scores_in_source_order(tmp_path):
         ev("inference", 5.0, seq=2, segments=[{"text": "Good morning church, please be seated"}]),
         ev("run_end", 4.0, end_position=4.0, seeks=1),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
     scoring.score_run_dir(run)
-    m = json.loads((run / "metrics.json").read_text())
+    m = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
     assert m["run"]["window"] == [0.0, 25.0]
     assert m["run"]["played"] == [[20.0, 25.0], [0.0, 4.0]]
     assert m["wer"]["captions"]["wer"] == 0.0

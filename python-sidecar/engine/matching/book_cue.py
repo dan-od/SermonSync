@@ -56,7 +56,7 @@ def _cue_trie() -> dict:
     there is spotted here without a second list to maintain — minus the
     homophones and the everyday-word books, for the reasons in the docstring.
     """
-    doc = json.loads(BOOKS_PATH.read_text())
+    doc = json.loads(BOOKS_PATH.read_text(encoding="utf-8"))
     ordinals = {int(k): v for k, v in doc["ordinals"].items()}
     trie: dict = {}
 
