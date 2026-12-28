@@ -13,6 +13,19 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// CI's build-windows job bundles deliberate placeholders: its purpose is to
+// prove the Rust compile and the bundle step still work, not to produce a
+// shippable installer. That job opts out explicitly, and the workflow sets this
+// only for non-tag builds, so a release tag still fails loudly.
+if (process.env.SERMONSYNC_ALLOW_UNSTAGED_BUNDLE === "1") {
+  console.warn(
+    "check-sidecar-staged: SERMONSYNC_ALLOW_UNSTAGED_BUNDLE=1 — not checking for a\n" +
+      "                      staged sidecar. The bundle this produces is for build\n" +
+      "                      verification only and MUST NOT be distributed.",
+  );
+  process.exit(0);
+}
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const resources = join(root, "src-tauri", "resources");
 const exe = process.platform === "win32" ? "python-sidecar.exe" : "python-sidecar";

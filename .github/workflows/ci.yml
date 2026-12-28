@@ -178,17 +178,64 @@ jobs:
           $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
           Set-Content -Path "src-tauri/binaries/python-sidecar-$target.exe" -Value "python-sidecar placeholder (CI check)"
-          # tauri.windows.conf.json declares these as bundle resources, and
-          # tauri-build checks every declared resource path exists while the
-          # build script runs — which `cargo check` does run. They have to be
-          # staged here too, not only for a real bundle.
-          New-Item -ItemType Directory -Force -Path src-tauri/resources/sidecar, src-tauri/resources/whisper | Out-Null
-          Set-Content -Path src-tauri/resources/sidecar/CI_PLACEHOLDER.txt -Value "sidecar resources omitted in CI"
-          Set-Content -Path src-tauri/resources/whisper/CI_PLACEHOLDER.txt -Value "Whisper model omitted in CI"
+          # SS-089: resources/{sidecar,whisper} no longer need staging here —
+          # they are committed (empty but for a .gitkeep) so that a fresh clone
+          # can build at all. See src-tauri/resources/README.md.
 
       - name: cargo check
         working-directory: src-tauri
         run: cargo check --all-targets --locked
+
+  # SS-089: the sidecar suite on Windows, because two of its bugs only exist
+  # there. scoring.py wrote UTF-8 reports that the harness then read back with
+  # the console codepage, which on Windows is cp1252: one test died with
+  # UnicodeDecodeError and another silently compared against mojibake. Neither
+  # could fail on the Linux runners, where the preferred encoding is UTF-8.
+  #
+  # Gated on python-sidecar/** so a CSS change does not pay for it, and kept to
+  # pytest alone — no Rust, no frontend, no model downloads.
+  test-sidecar-windows:
+    name: Test sidecar (pytest, windows)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            python-sidecar/requirements.txt
+            python-sidecar/requirements-dev.txt
+      - name: Install sidecar dependencies
+        run: pip install -r python-sidecar/requirements-dev.txt
+
+      # Prove the job is actually exercising a non-UTF-8 codepage, so it cannot
+      # quietly stop testing the thing it exists for. PYTHONUTF8=0 pins that
+      # against a future Python defaulting to UTF-8 mode; the run fails here, with
+      # an explanation, rather than passing for the wrong reason.
+      - name: Check the console codepage is not UTF-8
+        shell: pwsh
+        env:
+          PYTHONUTF8: "0"
+        run: |
+          $enc = python -c "import locale; print(locale.getpreferredencoding(False))"
+          Write-Host "locale.getpreferredencoding(False) = $enc"
+          if ($enc -match 'utf-?8') {
+            Write-Error ("This runner's preferred encoding is UTF-8, so this job no longer " +
+              "reproduces the cp1252 condition the Windows encoding bugs need (SS-089). " +
+              "Force a legacy codepage for the run, or drop this job and say why.")
+            exit 1
+          }
+
+      - name: pytest
+        working-directory: python-sidecar
+        env:
+          # Deliberately *not* PYTHONUTF8=1: that would paper over exactly the
+          # class of bug this job is here to catch.
+          PYTHONUTF8: "0"
+        run: python -m pytest -q
 
   sidecar-smoke:
     name: Sidecar smoke (optional)
@@ -273,14 +320,20 @@ jobs:
           $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
           Set-Content -Path "src-tauri/binaries/python-sidecar-$target.exe" -Value "python-sidecar placeholder (CI build)"
-          # The Windows Tauri config also bundles these production resource
-          # directories. CI only needs them to exist for bundle validation.
-          New-Item -ItemType Directory -Force -Path src-tauri/resources/sidecar, src-tauri/resources/whisper | Out-Null
-          Set-Content -Path src-tauri/resources/sidecar/CI_PLACEHOLDER.txt -Value "sidecar resources omitted in CI"
-          Set-Content -Path src-tauri/resources/whisper/CI_PLACEHOLDER.txt -Value "Whisper model omitted in CI"
+          # SS-089: resources/{sidecar,whisper} are committed now, so there is
+          # nothing to stage. They stay empty here, which is why the bundle
+          # below has to opt out of the staged-sidecar check.
 
       - run: npm ci
-      - run: npm run tauri build
+      # SS-089: beforeBundleCommand refuses to bundle without a frozen sidecar.
+      # This job bundles placeholders on purpose — it proves the Rust compile and
+      # the bundle step still work, and its output has never been shippable. The
+      # opt-out is therefore set here and *only* off a tag: a release tag runs the
+      # check for real and fails rather than produce an installer with no sidecar.
+      - name: Build Tauri app
+        env:
+          SERMONSYNC_ALLOW_UNSTAGED_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
+        run: npm run tauri build
 
   # Linux only on a release tag, and only as an RPM — the one format
   # docs/PACKAGING.md describes. This was the 17-minute job on every PR, for a
