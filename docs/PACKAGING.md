@@ -26,7 +26,7 @@ npm run build:sidecar
 npm run tauri build
 ```
 
-`build:sidecar` refuses to run without `python-sidecar/models/silero_vad.onnx`; a bundle built without it falls back to the energy VAD. The bundle is around 835 MB of sidecar plus 141 MB of Whisper cache before Tauri compresses it.
+`build:sidecar` refuses to run without `python-sidecar/models/silero_vad.onnx`; a bundle built without it falls back to the energy VAD. It stages 837 MB of sidecar and 141 MB of Whisper cache, which Tauri turns into a 1.2 GB `SermonSync.app` and a 688 MB `SermonSync_0.1.0_aarch64.dmg`. 225 MB of the sidecar is `mlx.metallib`.
 
 Verify after launching the built `.app` — not `npm run tauri dev`, which runs the source tree — that the sidecar's log reports both:
 
@@ -36,6 +36,8 @@ VAD: Silero v5 (...)
 ```
 
 `backend=faster-whisper`, `device=cpu` or `VAD: energy` in a Mac build means the bundle is wrong, not the machine. SS-087 fixed three such faults: `mlx.metallib` not sitting next to `libmlx.dylib` (which aborts the process with SIGTRAP during startup and logs nothing), the Silero model not being bundled at all, and `main.py` lacking `multiprocessing.freeze_support()`, which made a frozen build run its whole startup twice.
+
+Check `health ok (attempt N)` too, and that N is in the teens: the probe polls `127.0.0.1:8000` unconditionally, so a stale sidecar left over from a dev run or an earlier launch answers it on attempt 1 while the app's own child is still loading — or has died. Clear port 8000 before trusting that line.
 
 **No media engine yet.** `scripts/prepare-media-engine.mjs` has no pinned FFmpeg for macOS, so it warns and skips. The app builds and runs, but video and audio import report `MEDIA_ENGINE_MISSING`. Staging a verified arm64 build is outstanding.
 
