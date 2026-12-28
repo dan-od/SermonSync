@@ -23,7 +23,20 @@ const variants = {
 };
 const variant = variants[process.platform];
 if (!variant || process.arch !== "x64") {
-  throw new Error("Media engine packaging currently supports x64 Windows and Linux.");
+  // SS-087: this used to throw, and it runs from beforeBuildCommand, so
+  // `npm run tauri build` could not even start on an Apple Silicon Mac —
+  // which is why a macOS release build had never been made. BtbN publishes no
+  // macOS archive, so there is no pinned, checksummed build to stage here
+  // yet. Warn and carry on: media_import.rs::executable already reports a
+  // clean MEDIA_ENGINE_MISSING when the bundled binary is absent, so the app
+  // builds and runs with video/audio import disabled rather than not building
+  // at all. Staging a verified arm64 macOS FFmpeg is its own piece of work.
+  console.warn(
+    `[media-engine] no pinned FFmpeg build for ${process.platform}/${process.arch}; ` +
+      "skipping. The bundle will have no media engine, so video and audio " +
+      "import will report MEDIA_ENGINE_MISSING.",
+  );
+  process.exit(0);
 }
 const output = resolve("src-tauri/resources/media-engine");
 const extension = process.platform === "win32" ? ".exe" : "";
