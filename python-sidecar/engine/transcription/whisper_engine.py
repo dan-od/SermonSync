@@ -217,7 +217,9 @@ class MockWhisperEngine:
     compute_type = "n/a"
     backend = "mock"
 
-    def transcribe(self, audio, language: str | None = None, **hints) -> list[dict]:
+    def transcribe(
+        self, audio, language: str | None = None, temperature=None, **hints
+    ) -> list[dict]:
         n = len(audio) if audio is not None else 0
         seconds = round(n / 16000.0, 2)
         return [
@@ -313,18 +315,23 @@ class FasterWhisperEngine:
         language: str | None = None,
         prompt: str | None = None,
         hotwords: str | None = None,
+        temperature: tuple[float, ...] | list[float] | None = None,
     ) -> list[dict]:
         """Transcribe a float32 mono 16 kHz buffer; returns segment dicts.
 
         `prompt` becomes Whisper's initial_prompt: it copies the prompt's
         style and spelling (it does not follow instructions in it).
         `hotwords` is faster-whisper's lighter-weight bias for the same text.
+        `temperature` overrides the configured ladder for this call only —
+        SS-087 re-decodes a chunk that looped at a higher temperature.
         """
         options = dict(self.decode_options)
         if prompt:
             options["initial_prompt"] = prompt
         if hotwords:
             options["hotwords"] = hotwords
+        if temperature is not None:
+            options["temperature"] = list(temperature)
         segments, info = self._model.transcribe(
             audio,
             language=language,
@@ -411,6 +418,7 @@ class MLXWhisperEngine:
         language: str | None = None,
         prompt: str | None = None,
         hotwords: str | None = None,
+        temperature: tuple[float, ...] | list[float] | None = None,
     ) -> list[dict]:
         """Same contract as FasterWhisperEngine.transcribe. mlx-whisper has no
         hotwords and no beam search, so `hotwords` is ignored and beam_size is
@@ -420,6 +428,8 @@ class MLXWhisperEngine:
         options = dict(self.decode_options)
         options.pop("beam_size", None)
         options["logprob_threshold"] = options.pop("log_prob_threshold")
+        if temperature is not None:
+            options["temperature"] = temperature
         options["temperature"] = tuple(options["temperature"])
         if prompt:
             options["initial_prompt"] = prompt

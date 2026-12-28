@@ -19,6 +19,7 @@ from ..eval import tap
 from ..monitoring import monitor
 from . import whisper_engine
 from .buffer import transcript_buffer
+from .loops import clip_loop, find_loop
 
 logger = logging.getLogger("sermonsync.transcription.streaming")
 STALE_BUFFER_SECONDS = 3.0
@@ -106,6 +107,10 @@ DEFAULT_CHUNK_OVERLAP = 0.75
 OVERLAP_TAIL_WORDS = 16
 SHORT_CHUNK_SECONDS = 1.2
 SHORT_CHUNK_MAX_WORDS = 2
+# SS-087: the temperatures a looping chunk is re-decoded at. Above the live
+# ladder's [0.0, 0.4] — the point is to shake the decoder out of the groove it
+# is stuck in, and a loop that survived 0.4 will survive it again.
+LOOP_RETRY_TEMPERATURES = (0.6, 1.0)
 
 
 def _bare(text: str) -> str:
@@ -272,6 +277,12 @@ class StreamingTranscriber:
         self.style_prompt = STYLE_PROMPT
         self.prompt_as_hotwords = False
         self.hallucination_filter = True
+        # SS-087: repetition-loop detection, re-decode and clipping. On by
+        # default — a loop puts 130-150 junk words on the operator's screen
+        # and loses whatever was really said in that chunk.
+        self.loop_filter = True
+        self.loops_detected = 0
+        self.loops_recovered = 0
         self._final_tail = ""
         self._buf = bytearray()
         self._lock = None  # created lazily on the loop's thread
@@ -727,6 +738,77 @@ class StreamingTranscriber:
                 logger.error("on_segment callback error: %s", exc)
         return True
 
+    async def _handle_loop(
+        self, audio, segments: list[dict], seq: int
+    ) -> tuple[list[dict], float]:
+        """SS-087: recover a chunk Whisper looped on. Returns (segments, ms).
+
+        One re-decode, as agreed: at a higher temperature and with no prompt,
+        since the style prompt is itself a phrase the decoder can latch onto.
+        If that comes back clean it replaces the loop outright; if it loops
+        too, whichever of the two carries more real words before its loop is
+        clipped and the repeats are dropped. The repeated block is never
+        shown either way.
+
+        A failure here returns the clipped original rather than raising: a
+        matcher or decoder bug must not take down a live service.
+        """
+        chunk_seconds = len(audio) / self.sample_rate
+        finding = find_loop(segments, chunk_seconds)
+        if finding is None:
+            return segments, 0.0
+        logger.info(
+            "repetition loop in seq=%s (%s): %s", seq, finding.kind, finding.detail
+        )
+        self.loops_detected += 1
+        started = time.time()
+        retry: list[dict] | None = None
+        try:
+            engine = whisper_engine.get_engine()
+            async with self._engine_guard():
+                retry = await asyncio.to_thread(
+                    engine.transcribe,
+                    audio,
+                    self.language,
+                    temperature=LOOP_RETRY_TEMPERATURES,
+                )
+        except Exception as exc:  # pragma: no cover - engine already degraded
+            logger.warning("loop re-decode failed, clipping instead: %s", exc)
+        loop_ms = (time.time() - started) * 1000
+
+        retry_finding = find_loop(retry, chunk_seconds) if retry else None
+        if retry and retry_finding is None:
+            self.loops_recovered += 1
+            logger.info("loop in seq=%s recovered by re-decode", seq)
+            if tap.active():
+                tap.emit(
+                    "loop", seq=seq, kind=finding.kind, detail=finding.detail,
+                    repeats=finding.repeats, recovered=True,
+                    loop_ms=round(loop_ms, 1),
+                )
+            return retry, loop_ms
+
+        # Still looping. Clip whichever decode kept more real words.
+        original = [dict(s) for s in segments]
+        kept_original = clip_loop(original, finding)
+        kept_retry = -1
+        clipped_retry: list[dict] = []
+        if retry and retry_finding is not None:
+            clipped_retry = [dict(s) for s in retry]
+            kept_retry = clip_loop(clipped_retry, retry_finding)
+        chosen, kept = (
+            (clipped_retry, kept_retry) if kept_retry > kept_original
+            else (original, kept_original)
+        )
+        logger.info("loop in seq=%s clipped to %d word(s)", seq, kept)
+        if tap.active():
+            tap.emit(
+                "loop", seq=seq, kind=finding.kind, detail=finding.detail,
+                repeats=finding.repeats, recovered=False, kept_words=kept,
+                loop_ms=round(loop_ms, 1),
+            )
+        return chosen, loop_ms
+
     async def _infer_and_emit(
         self,
         pcm: bytes,
@@ -775,6 +857,13 @@ class StreamingTranscriber:
                 if reason:
                     seg["dropped"] = reason
                     logger.info("dropped likely hallucination (%s): %r", reason, seg["text"])
+        # SS-087: a repetition loop gets one re-decode and then a clip. This
+        # runs after the hallucination filter so the two cannot fight over the
+        # same segment, and before the tap, so what the tap records is what
+        # the operator is about to see.
+        loop_ms = 0.0
+        if self.loop_filter:
+            segments, loop_ms = await self._handle_loop(audio, segments, seq)
         stale = epoch != self._epoch
         if tap.active():
             temps = [s.get("temperature") for s in segments if s.get("temperature") is not None]
@@ -788,6 +877,9 @@ class StreamingTranscriber:
                     round((infer_start - cut_ts) * 1000, 1) if cut_ts is not None else None
                 ),
                 temps_used=(max(temps) if temps else None),
+                # SS-087: inference spent re-decoding a loop, which is on the
+                # latency path like any other pass.
+                **({"loop_ms": round(loop_ms, 1)} if loop_ms else {}),
                 **({"discarded": "reset"} if stale else {}),
                 segments=[
                     {k: seg.get(k) for k in (
