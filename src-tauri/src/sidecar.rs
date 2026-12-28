@@ -300,7 +300,9 @@ fn clear_stale_dev_sidecar(sidecar_dir: &std::path::Path) -> Result<(), String> 
 ///
 /// The rule is the same as the Linux arm's: only ever kill something we can
 /// positively identify as our own sidecar, and otherwise report who holds the
-/// port and leave it alone.
+/// port and leave it alone. "Our own" means this checkout's dev sidecar and
+/// nothing else — an installed SermonSync holding the port is reported, not
+/// killed, because the person is presumably running it on purpose.
 #[cfg(all(debug_assertions, target_os = "windows"))]
 fn clear_stale_dev_sidecar(sidecar_dir: &std::path::Path) -> Result<(), String> {
     let port_available = || std::net::TcpListener::bind(("127.0.0.1", 8000)).is_ok();
@@ -309,8 +311,14 @@ fn clear_stale_dev_sidecar(sidecar_dir: &std::path::Path) -> Result<(), String> 
     }
 
     let repo_root = sidecar_dir.parent().unwrap_or(sidecar_dir);
-    let expected_python = venv_python(repo_root)
+    // Canonicalize: CARGO_MANIFEST_DIR leaves a `src-tauri\..` in the middle of
+    // the path, so the literal string differs from the one a sidecar started by
+    // hand reports, for the very same tree. canonicalize also prefixes `\\?\`,
+    // which no command line contains, so strip it before comparing.
+    let root_marker = std::fs::canonicalize(repo_root)
+        .unwrap_or_else(|_| repo_root.to_path_buf())
         .to_string_lossy()
+        .trim_start_matches(r"\\?\")
         .to_ascii_lowercase();
 
     let mut unowned: Vec<String> = Vec::new();
@@ -325,19 +333,28 @@ fn clear_stale_dev_sidecar(sidecar_dir: &std::path::Path) -> Result<(), String> 
                 continue;
             }
         };
-        let exe_lower = exe.to_ascii_lowercase();
-        let is_frozen = std::path::Path::new(&exe_lower)
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("python-sidecar.exe"));
-        // Our dev sidecar is `<repo>/.venv/Scripts/python.exe main.py`, run with
-        // python-sidecar/ as its working directory. Requiring both the
-        // interpreter and main.py is what keeps `python -m http.server 8000`,
-        // run from that same virtualenv, off the kill list.
-        let is_dev_sidecar = exe_lower == expected_python && command.contains("main.py");
-        if is_frozen || is_dev_sidecar {
+        // Identify by command line, not by image path. A virtualenv's
+        // python.exe re-execs, so the process that ends up holding the port
+        // reports the *base* interpreter — e.g.
+        //   ExecutablePath  C:\...\Programs\Python\Python313\python.exe
+        //   CommandLine     "C:\...\<repo>\.venv\Scripts\python.exe" main.py
+        // Comparing the image path therefore never matches our own sidecar, and
+        // an earlier cut of this function refused to clear a stale sidecar that
+        // was plainly ours. The command line keeps the path we launched.
+        //
+        // Both halves are required, which is what keeps `python -m http.server
+        // 8000` — run from this very virtualenv, so it matches the path half —
+        // off the kill list.
+        let command_lower = command.to_ascii_lowercase();
+        let is_dev_sidecar =
+            command_lower.contains("main.py") && command_lower.contains(&root_marker);
+        if is_dev_sidecar {
             ours.push(pid);
         } else {
-            unowned.push(format!("{exe} (pid {pid})"));
+            // Report the command line: the image path alone is the misleading
+            // base interpreter above, which tells the reader nothing useful.
+            let who = if command.is_empty() { exe } else { command };
+            unowned.push(format!("{who} (pid {pid})"));
         }
     }
 
