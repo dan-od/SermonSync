@@ -121,6 +121,13 @@ CUE_DECODE_DELAY_SECONDS = 2.0
 # Below this there is not enough audio for a final-quality pass to beat the
 # interim that armed it.
 CUE_DECODE_MIN_SECONDS = 1.0
+# How far ahead to look for a cut before starting a cue decode. Once the decode
+# holds the engine guard, a cut that falls due has to wait for it — the same
+# exposure a main-engine interim has. Checking only the present leaves that
+# window wide open, so a cut due within roughly one decode's time stands the
+# cue down instead. It costs nothing worth having: a cue this close to the end
+# of a chunk would be overtaken by that chunk's own final anyway.
+CUE_DECODE_LOOKAHEAD_SECONDS = 1.5
 
 
 def _bare(text: str) -> str:
@@ -782,15 +789,41 @@ class StreamingTranscriber:
                 logger.error("on_segment callback error: %s", exc)
         return True
 
+    def _cut_due_soon(self) -> bool:
+        """SS-087: is a final due now, or close enough not to get in front of?
+
+        Two ways a cut arrives. The ceiling is predictable, so the cue stands
+        down with a decode's worth of headroom left.
+
+        The pause is not. Projecting the lookahead onto the silence timer does
+        not work: with silence_flush_seconds at 0.5 and a 1.5 s lookahead,
+        "silence might accrue for 1.5 s" is true at every moment the buffer is
+        flushable at all, which would stop the cue decode ever running. What
+        can be read is whether the speaker has *already* stopped — silence
+        past halfway to the flush means a cut is genuinely imminent. A pause
+        that begins after the decode starts cannot be foreseen, and that
+        residual window is the same one a main-engine interim has.
+        """
+        if self._ready_to_infer():
+            return True
+        if (
+            self._buffered_seconds() + CUE_DECODE_LOOKAHEAD_SECONDS
+            >= self.max_chunk_seconds
+        ):
+            return True
+        if self._last_feed_ts is None:
+            return False
+        return (time.time() - self._last_feed_ts) >= self.silence_flush_seconds / 2
+
     def _ready_for_cue(self) -> bool:
         """SS-087: is an armed cue decode due, and is the engine free for it?"""
         if not self.cue_decode or self._cue_due_at is None:
             return False
         # Finals have priority, absolutely. A cut already claimed the engine,
-        # or one is due this poll: in either case the cue waits, and because
-        # the chunk's own final will carry the reference anyway, a cue dropped
-        # here costs nothing but the speed-up.
-        if self._final_pending or self._ready_to_infer():
+        # or one is due now or shortly: in every case the cue waits, and
+        # because the chunk's own final will carry the reference anyway, a cue
+        # dropped here costs nothing but the speed-up.
+        if self._final_pending or self._cut_due_soon():
             return False
         # At most one in flight, as agreed.
         if self._cue_task is not None and not self._cue_task.done():

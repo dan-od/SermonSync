@@ -367,3 +367,36 @@ class TestSetting:
             assert streaming.streaming_transcriber.cue_decode is False
         finally:
             streaming.streaming_transcriber.cue_decode = before
+
+
+class TestFinalsHavePriority:
+    """A cue decode holds the engine guard while it runs, so a cut that falls
+    due behind it waits. Checking only the present leaves that window open."""
+
+    def _armed(self, buffered_seconds):
+        st = _transcriber()
+        st._cue_due_at = streaming.time.time() - 0.1
+        st._buf.extend(b"\x00\x00" * int(buffered_seconds * 16000))
+        st._buf_offset = 0
+        st._fed_bytes = len(st._buf)
+        st._last_feed_ts = streaming.time.time()
+        return st
+
+    def test_a_cue_stands_down_near_the_chunk_ceiling(self):
+        st = self._armed(st_seconds := 5.0)
+        assert st_seconds + streaming.CUE_DECODE_LOOKAHEAD_SECONDS >= st.max_chunk_seconds
+        assert st._cut_due_soon() is True
+        assert st._ready_for_cue() is False
+
+    def test_a_cue_runs_with_the_ceiling_far_off(self):
+        st = self._armed(2.0)
+        assert st._cut_due_soon() is False
+        assert st._ready_for_cue() is True
+
+    def test_a_cue_stands_down_when_silence_is_about_to_cut(self):
+        st = self._armed(2.0)
+        # The speaker stopped: the silence flush is already most of the way
+        # through, so a cut lands well inside the lookahead.
+        st._last_feed_ts = streaming.time.time() - (st.silence_flush_seconds - 0.1)
+        assert st._cut_due_soon() is True
+        assert st._ready_for_cue() is False
