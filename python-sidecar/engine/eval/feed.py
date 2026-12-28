@@ -555,6 +555,16 @@ class FeedController:
                         "max_lag_seconds": round(src.max_lag_seconds, 3) if src else 0,
                         "error": self.error,
                         "counts": recorder.counts,
+                        # SS-089: the SS-087 repetition-loop filter keeps its
+                        # tallies on the transcriber and nothing recorded them,
+                        # so a run could not say afterwards whether the filter
+                        # had fired at all — or what its re-decodes cost. These
+                        # belong in the run-end summary, not in the run_start
+                        # pipeline config, which is written before any audio.
+                        "loops": {
+                            "detected": getattr(streaming_transcriber, "loops_detected", 0),
+                            "recovered": getattr(streaming_transcriber, "loops_recovered", 0),
+                        },
                     }
                 )
                 self._recorder = None
