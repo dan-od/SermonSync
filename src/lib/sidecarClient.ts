@@ -248,3 +248,61 @@ export async function lookupScriptureVerse(book: string, chapter: number, verse:
     return null;
   }
 }
+
+/* --- SS-088 output targets ------------------------------------------- */
+
+export interface OverlayUrlsResponse {
+  port: number;
+  path: string;
+  local_url: string;
+  /** Null when the machine has no LAN route — OBS is often on another PC. */
+  lan_address: string | null;
+  lan_url: string | null;
+  /** False while the sidecar listens on loopback only — see api/output.py. */
+  lan_reachable: boolean;
+  test_url: string;
+}
+
+export interface OverlayLivePayload {
+  reference: string;
+  text: string;
+  version: string;
+  verse_end?: number | null;
+}
+
+export interface OverlayStateResponse {
+  type: "output_state";
+  live: (OverlayLivePayload & { shown_at: number }) | null;
+  revision: number;
+}
+
+export function getOverlayUrls() {
+  return fetchJson<OverlayUrlsResponse>("/api/output/overlay");
+}
+
+export function getOverlayLiveState() {
+  return fetchJson<OverlayStateResponse>("/api/output/live");
+}
+
+export function showOverlayLive(payload: OverlayLivePayload) {
+  return fetchJson<OverlayStateResponse>("/api/output/live", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function clearOverlayLive() {
+  return fetchJson<OverlayStateResponse>("/api/output/live", { method: "DELETE" });
+}
+
+/** Persist one namespaced setting in the sidecar's app.db. */
+export function putSidecarSetting(key: string, value: unknown) {
+  return fetchJson<{ key: string; value: unknown }>("/api/settings", {
+    method: "PUT",
+    body: JSON.stringify({ key, value }),
+  });
+}
+
+export function getSidecarSettings() {
+  return fetchJson<{ settings: Record<string, unknown> }>("/api/settings");
+}

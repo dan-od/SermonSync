@@ -23,6 +23,7 @@ import { useDbTables } from "./app/useDbTables";
 import { useFeedControls } from "./app/useFeedControls";
 import { useLibraryPanels } from "./app/useLibraryPanels";
 import { useEngineStatus } from "./app/useEngineStatus";
+import { useOutputTargets } from "./app/useOutputTargets";
 import { useProjectorOutputBridge } from "./app/useProjectorOutputBridge";
 import { useDisplayManagement } from "./app/useDisplayManagement";
 import { useHeaderProps, useStatusProps } from "./app/useShellProps";
@@ -98,7 +99,9 @@ function App() {
   const projectorTheme = useProjectorStore((s) => s.theme);
   const feedOverride = useProjectorStore((s) => s.feedOverride);
   const outputStatus = useProjectorStore((s) => s.outputStatus);
-  const sendLiveSlide = useProjectorStore((s) => s.sendLive);
+  // SS-088: live output goes through the target registry, not straight to
+  // the projector store, so every enabled target gets the same verse.
+  const { sendLive: sendLiveSlide } = useOutputTargets();
   const setOverlayMode = useProjectorStore((s) => s.setOverlayMode);
 
   useProjectorOutputBridge();
