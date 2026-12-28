@@ -39,4 +39,12 @@ import sys
 from huggingface_hub import snapshot_download
 snapshot_download("Systran/faster-whisper-base", cache_dir=sys.argv[1])
 PY
+# SS-087: huggingface_hub writes its blobs read-only (444). Tauri copies the
+# resource tree into target/ preserving the mode, so the second build onwards
+# fails trying to overwrite its own staged copy:
+#   resources/whisper/blobs/0c/0c4d...  Permission denied (os error 13)
+# and the whole bundle step dies with "failed to build app". Staging them
+# writable is enough; nothing reads these as a guarantee of immutability.
+chmod -R u+w "$out/sidecar" "$out/whisper"
+
 du -sh "$out/sidecar" "$out/whisper"
