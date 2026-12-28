@@ -16,6 +16,7 @@ import time
 from ws_hub import manager
 
 from ..eval import tap
+from ..matching.book_cue import new_book_cue
 from ..monitoring import monitor
 from . import whisper_engine
 from .buffer import transcript_buffer
@@ -111,6 +112,15 @@ SHORT_CHUNK_MAX_WORDS = 2
 # ladder's [0.0, 0.4] — the point is to shake the decoder out of the groove it
 # is stuck in, and a loop that survived 0.4 will survive it again.
 LOOP_RETRY_TEMPERATURES = (0.6, 1.0)
+# SS-087: how long after a book name is heard the cue decode runs. "Ephesians
+# chapter one verse twenty-one" takes about two seconds to say after the book
+# name, so this is the wait for the numbers to be in the audio at all. Too
+# early and the decode has a book and no verse; too late and the chunk has
+# closed and its own final got there first.
+CUE_DECODE_DELAY_SECONDS = 2.0
+# Below this there is not enough audio for a final-quality pass to beat the
+# interim that armed it.
+CUE_DECODE_MIN_SECONDS = 1.0
 
 
 def _bare(text: str) -> str:
@@ -283,6 +293,13 @@ class StreamingTranscriber:
         self.loop_filter = True
         self.loops_detected = 0
         self.loops_recovered = 0
+        # SS-087: the book-name cue decode. Off until measured — it spends an
+        # extra final-quality pass per reference. See `matching.cue_decode`.
+        self.cue_decode = False
+        self.cue_decodes = 0
+        self._cue_book: str | None = None
+        self._cue_due_at: float | None = None
+        self._cue_task: asyncio.Task | None = None
         self._final_tail = ""
         self._buf = bytearray()
         self._lock = None  # created lazily on the loop's thread
@@ -366,6 +383,11 @@ class StreamingTranscriber:
             self._partial_task.cancel()
             self._partial_task = None
         self._final_pending = False
+        if self._cue_task is not None:
+            self._cue_task.cancel()
+            self._cue_task = None
+        self._cue_book = None
+        self._cue_due_at = None
         self._buf.clear()
         self._buf_offset = self._fed_bytes
         self._overlap_bytes = 0
@@ -379,6 +401,10 @@ class StreamingTranscriber:
         Results of inference already running are discarded when they land."""
         self._epoch += 1
         self._final_tail = ""
+        # SS-087: a seek or a new stream invalidates an armed cue — the book
+        # name it was armed on belongs to audio that is no longer playing.
+        self._cue_book = None
+        self._cue_due_at = None
         self._buf.clear()
         self._buf_offset = self._fed_bytes
         self._overlap_bytes = 0
@@ -604,6 +630,14 @@ class StreamingTranscriber:
                 # mid-way, instead of holding it until they start again.
                 for sentence in transcript_buffer.flush_if_idle():
                     await self._emit_sentence(sentence, self._epoch)
+                # SS-087: between a final and an interim, never in front of
+                # either. A cut that is already due wins, because a real final
+                # must not wait behind a speculative pass.
+                if self._ready_for_cue():
+                    self._cue_due_at = None
+                    self._cue_task = asyncio.create_task(
+                        self._cue_decode(bytes(self._buf), self._chunk_seq)
+                    )
                 if self._ready_for_partial():
                     # Transcribe what is buffered WITHOUT consuming it; the
                     # final pass over the complete phrase supersedes this.
@@ -678,6 +712,16 @@ class StreamingTranscriber:
         if not text or stale:
             return
         transcript_buffer.add_fragment(text, is_final=False, timestamp=time.time())
+        # SS-087: arm a cue decode when a canonical book name turns up that
+        # the last interim did not end on. Arming is all that happens here —
+        # the chapter and verse have not been spoken yet, which is the whole
+        # reason for the delay in _ready_for_cue.
+        if self.cue_decode:
+            cue = new_book_cue(text, self._cue_book)
+            if cue is not None:
+                self._cue_book = cue.book
+                self._cue_due_at = time.time() + CUE_DECODE_DELAY_SECONDS
+                logger.debug("cue armed on %s", cue.book)
         # SS-082: Stage 0 over the interim itself. Gated inside the
         # orchestrator (`matching.interim_stage0`) and reached only from here,
         # so a machine running no interims runs no interim matching either.
@@ -737,6 +781,74 @@ class StreamingTranscriber:
             except Exception as exc:  # pragma: no cover
                 logger.error("on_segment callback error: %s", exc)
         return True
+
+    def _ready_for_cue(self) -> bool:
+        """SS-087: is an armed cue decode due, and is the engine free for it?"""
+        if not self.cue_decode or self._cue_due_at is None:
+            return False
+        # Finals have priority, absolutely. A cut already claimed the engine,
+        # or one is due this poll: in either case the cue waits, and because
+        # the chunk's own final will carry the reference anyway, a cue dropped
+        # here costs nothing but the speed-up.
+        if self._final_pending or self._ready_to_infer():
+            return False
+        # At most one in flight, as agreed.
+        if self._cue_task is not None and not self._cue_task.done():
+            return False
+        if time.time() < self._cue_due_at:
+            return False
+        # Nothing to decode yet.
+        return len(self._buf) >= int(CUE_DECODE_MIN_SECONDS * self.sample_rate * 2)
+
+    async def _cue_decode(self, pcm: bytes, seq: int) -> None:
+        """SS-087: a final-quality pass on the buffer, because a book name was
+        heard and its chapter and verse have just been spoken.
+
+        The chunk still closes normally and its real final still runs Stage 0;
+        this only gets the card up sooner. Everything raised from here is
+        provisional, so the final either confirms it or it is retracted — the
+        same contract interim Stage 0 works under, and the reason a wrong
+        verse cannot be left on screen.
+        """
+        epoch = self._epoch
+        started = time.time()
+        try:
+            engine = whisper_engine.get_engine()
+            async with self._engine_guard():
+                # Re-checked with the engine in hand: a cut may have become
+                # due while this was queued behind an interim.
+                if self._final_pending or epoch != self._epoch:
+                    return
+                segments = await asyncio.to_thread(
+                    engine.transcribe, pcm16_to_float(pcm), self.language,
+                    **self._decode_hints(),
+                )
+        except Exception as exc:  # pragma: no cover - engine already degraded
+            logger.warning("cue decode failed: %s", exc)
+            return
+        infer_ms = (time.time() - started) * 1000
+        if epoch != self._epoch or seq != self._chunk_seq:
+            # The chunk closed while this ran. Its own final has the words.
+            if tap.active():
+                tap.emit("cue_decode", seq=seq, infer_ms=round(infer_ms, 1),
+                         discarded="superseded")
+            return
+        text = " ".join((s.get("text") or "").strip() for s in segments).strip()
+        self.cue_decodes += 1
+        if tap.active():
+            tap.emit(
+                "cue_decode", seq=seq, book=self._cue_book, text=text,
+                infer_ms=round(infer_ms, 1),
+                duration=round(len(pcm) / (self.sample_rate * 2), 3),
+            )
+        if not text or not self.matching_enabled:
+            return
+        from ..matching.orchestrator import get_orchestrator
+
+        try:
+            await get_orchestrator().emit_interim_results(text, trusted=True)
+        except Exception:  # pragma: no cover - never kill the feed
+            logger.exception("cue decode stage 0 failed")
 
     async def _handle_loop(
         self, audio, segments: list[dict], seq: int
@@ -973,3 +1085,23 @@ class StreamingTranscriber:
 
 
 streaming_transcriber = StreamingTranscriber()
+
+
+def apply_persisted_cue_decode() -> None:
+    """SS-087: restore `matching.cue_decode` (default off).
+
+    Off on any store failure, which is the cheap direction: without it the
+    cards simply arrive at the chunk boundary, as they do today.
+    """
+    from ..matching.orchestrator import CUE_DECODE_SETTING, setting_as_bool
+
+    try:
+        from ..config.store import get_store
+
+        saved = get_store().get_setting(CUE_DECODE_SETTING, False)
+        streaming_transcriber.cue_decode = setting_as_bool(saved)
+    except Exception:
+        logger.exception(
+            "could not restore %s; leaving the cue decode off", "matching.cue_decode"
+        )
+        streaming_transcriber.cue_decode = False

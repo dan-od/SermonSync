@@ -90,8 +90,18 @@ class InterimStage0:
         self._previous.clear()
         self._provisional.clear()
 
-    def feed(self, text: str) -> list[dict]:
-        """Cards for references this interim and the one before it agree on."""
+    def feed(self, text: str, trusted: bool = False) -> list[dict]:
+        """Cards for references this interim and the one before it agree on.
+
+        SS-087: `trusted` text is a cue decode — the same model the finals use,
+        run early on the buffered audio because a book name was heard. The
+        stability check exists because `tiny.en` text is a draft that gets
+        revised, and that reasoning does not apply to a final-quality read, so
+        one pass is enough. Completeness and SAFE_KINDS still hold, and the
+        card is still provisional: only a final confirms it. A trusted pass
+        also leaves `_previous` alone, so it neither satisfies nor breaks the
+        interim chain running alongside it.
+        """
         try:
             refs = parse_references(text, RefContext())
         except Exception:
@@ -111,11 +121,12 @@ class InterimStage0:
         stable = [
             (key, ref)
             for key, ref in current.items()
-            if key in self._previous
+            if (trusted or key in self._previous)
             and key not in self._provisional
             and _complete_in(text, ref)
         ]
-        self._previous = set(current)
+        if not trusted:
+            self._previous = set(current)
 
         cards = []
         for key, ref in stable:

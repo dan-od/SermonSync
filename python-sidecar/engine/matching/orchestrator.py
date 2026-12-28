@@ -330,17 +330,22 @@ class PipelineOrchestrator:
         """SS-082: whether a provisional card is waiting to be taken back."""
         return bool(self._interim_retractions)
 
-    async def emit_interim_results(self, text: str) -> dict | None:
+    async def emit_interim_results(self, text: str, trusted: bool = False) -> dict | None:
         """SS-082: Stage 0 over one interim hypothesis.
 
         Called from the interim pass itself, so it only ever runs when interims
         run at all — on a machine where they are off (CPU-only, by default
         since SS-082) this stage does not exist.
         """
-        if not self.interim_stage0 or not text:
+        if not text:
+            return None
+        # SS-087: a cue decode is final-quality text, so it raises a card
+        # whether or not interim Stage 0 is running on the tiny.en passes —
+        # those are two separate settings answering to two separate costs.
+        if not (self.interim_stage0 or trusted):
             return None
         try:
-            cards = self._interim_m().feed(text)
+            cards = self._interim_m().feed(text, trusted=trusted)
         except Exception:
             logger.exception("interim stage 0 failed")
             return None
@@ -501,6 +506,11 @@ def get_orchestrator() -> PipelineOrchestrator:
 
 
 INTERIM_STAGE0_SETTING = "matching.interim_stage0"
+# SS-087: the book-name cue decode. Off until it is measured — it spends an
+# extra final-quality pass per reference, and the gates it has to clear
+# (spoken-to-card median under 3 s on Christmas, no added wrong-verse cards,
+# recall no worse) have not been run yet.
+CUE_DECODE_SETTING = "matching.cue_decode"
 
 
 def apply_persisted_interim_stage0() -> None:

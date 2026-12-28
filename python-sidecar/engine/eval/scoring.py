@@ -184,6 +184,19 @@ def score_run(run: Run) -> tuple[dict, dict]:
         for e in loops
     ]
 
+    # --- Book-name cue decodes (SS-087) --------------------------------------
+    # What the cue decode cost, so the gain can be weighed against it: each one
+    # is an extra final-quality pass that the chunk's own final would have done
+    # anyway, just later.
+    cues = [e for e in run.events if e["type"] == "cue_decode"]
+    used = [e for e in cues if not e.get("discarded")]
+    metrics["cue_decode"] = {
+        "count": len(used),
+        "superseded": len(cues) - len(used),
+        "per_10min": per10(len(used)),
+        "extra_inference_s": round(sum(e.get("infer_ms") or 0 for e in cues) / 1000, 1),
+    }
+
     # --- Latency and compute -------------------------------------------------
     inferences = [e for e in run.events if e["type"] == "inference"]
     partials = [e for e in run.events if e["type"] == "partial"]
@@ -469,6 +482,16 @@ def render_report(metrics: dict, details: dict) -> str:
             f"because the scene was WORSHIP ({_fmt(wg['blocked_pct_of_speech'], '%')} of "
             f"caption speech); "
             f"{wg['caption_speech_in_worship_s']} s of caption speech fell in WORSHIP overall.",
+        ]
+    if metrics.get("cue_decode", {}).get("count"):
+        cm = metrics["cue_decode"]
+        lines += [
+            "",
+            "## Book-name cue decodes",
+            "",
+            f"{cm['count']} cue decodes ({cm['per_10min']} per 10 min), "
+            f"{cm['superseded']} superseded by the chunk's own final. "
+            f"They cost {cm['extra_inference_s']} s of extra inference.",
         ]
     if metrics.get("loops", {}).get("detected"):
         lm = metrics["loops"]
