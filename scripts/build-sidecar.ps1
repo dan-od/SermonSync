@@ -5,6 +5,23 @@ $sidecarRoot = Join-Path $root "python-sidecar"
 $resourceRoot = Join-Path $root "src-tauri/resources"
 $venvPython = Join-Path $sidecarRoot ".build-venv/Scripts/python.exe"
 
+# SS-089: refuse to build without the Silero model, as build-sidecar.sh already
+# does. SS-087 added that guard to the bash script only, so the Windows path
+# kept the defect it was meant to close: sidecar.spec bundles the model only
+# `if _silero.is_file()`, models/ is gitignored, and a bundle built without it
+# silently runs the energy VAD instead of Silero v5 — with no error at build
+# time and nothing in the installed app to say which VAD it ended up with.
+$sileroModel = Join-Path $sidecarRoot "models/silero_vad.onnx"
+if (-not (Test-Path $sileroModel)) {
+    Write-Error @"
+python-sidecar/models/silero_vad.onnx is missing.
+       A bundle built without it falls back to the energy VAD.
+       Fetch silero_vad.onnx (v5) from https://github.com/snakers4/silero-vad
+       into python-sidecar/models/, or set SILERO_VAD_PATH for a dev run.
+"@
+    exit 1
+}
+
 if (-not (Test-Path $venvPython)) {
     if (Get-Command py -ErrorAction SilentlyContinue) {
         & py -3 -m venv (Join-Path $sidecarRoot ".build-venv")
