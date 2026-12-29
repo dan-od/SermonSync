@@ -108,6 +108,24 @@ def accelerated() -> bool:
     return _accelerated()
 
 
+def selected_backend() -> str:
+    """Which backend will actually carry the inference.
+
+    The loaded engine's own backend once one exists, so a fallback that fired
+    at load time is reflected here rather than the selection that was intended.
+    Falls back to the selection before anything is loaded.
+
+    SS-090: public because the interim-pass default is now stated per backend
+    rather than derived from accelerated() — see
+    streaming.PARTIAL_MODE_BY_BACKEND.
+    """
+    if _engine is not None:
+        loaded = getattr(_engine, "backend", "")
+        if loaded:
+            return loaded
+    return _select_backend()
+
+
 def _code_default_model() -> str:
     """The default model. One model everywhere: see CPU_DEFAULT_MODEL for the
     measurements behind not varying it by device."""

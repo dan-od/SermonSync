@@ -107,6 +107,7 @@ def _restore_partial_mode():
 
 
 def test_accelerated_machines_run_small_interims(monkeypatch):
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "faster-whisper")
     monkeypatch.setattr(whisper_engine, "accelerated", lambda: True)
     assert streaming.default_partial_mode() == "tiny.en"
 
@@ -115,6 +116,7 @@ def test_cpu_only_machines_run_no_interims(monkeypatch):
     """A Ryzen 9 6900HS on faster-whisper cpu/int8 runs at rtf ~1.0 and lands
     finals 7-9 s late; interims come straight out of that budget. With them
     off the same window caught 3 of 3 spoken references against 2 of 3."""
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "faster-whisper")
     monkeypatch.setattr(whisper_engine, "accelerated", lambda: False)
     assert streaming.default_partial_mode() == "off"
 
@@ -123,7 +125,51 @@ def test_an_unanswerable_probe_does_not_stop_startup(monkeypatch):
     def boom():
         raise RuntimeError("no ctranslate2")
 
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "faster-whisper")
     monkeypatch.setattr(whisper_engine, "accelerated", boom)
+    assert streaming.default_partial_mode() == "off"
+
+
+def test_whispercpp_runs_no_interims_even_though_a_gpu_carries_inference(monkeypatch):
+    """SS-090. accelerated() is true on whisper.cpp - Vulkan really is carrying
+    the inference - but SS-082's "tiny.en when accelerated" rule was measured on
+    Metal, where an interim lands while the sentence is still being spoken. On a
+    680M the loop is single-threaded and interim passes queue behind finals, so
+    the first interim arrives 6.049 s after speech start against a 1.0 s target,
+    while costing 54.4% of all inference and taking the realtime factor from
+    0.424 to 0.943. The premise does not hold for this backend, so the default
+    is stated for it rather than derived."""
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "whisper.cpp")
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: True)
+    assert streaming.default_partial_mode() == "off"
+
+
+def test_metal_keeps_its_measured_small_interims(monkeypatch):
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "mlx-whisper")
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: False)
+    assert streaming.default_partial_mode() == "tiny.en"
+
+
+def test_faster_whisper_still_follows_the_accelerated_rule(monkeypatch):
+    """SS-090 changed nothing for faster-whisper: CUDA still gets interims and
+    CPU still does not, decided by accelerated() as before."""
+    monkeypatch.setattr(whisper_engine, "selected_backend", lambda: "faster-whisper")
+    assert "faster-whisper" not in streaming.PARTIAL_MODE_BY_BACKEND
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: True)
+    assert streaming.default_partial_mode() == "tiny.en"
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: False)
+    assert streaming.default_partial_mode() == "off"
+
+
+def test_unanswerable_backend_selection_does_not_stop_startup(monkeypatch):
+    """The safe direction is "off": never let selection be why the sidecar
+    cannot start."""
+
+    def boom():
+        raise RuntimeError("vulkan probe exploded")
+
+    monkeypatch.setattr(whisper_engine, "selected_backend", boom)
+    monkeypatch.setattr(whisper_engine, "accelerated", lambda: True)
     assert streaming.default_partial_mode() == "off"
 
 

@@ -436,3 +436,39 @@ def test_request_fields_send_greedy_and_the_mapped_thresholds():
     # Carried over by value, not by meaning: entropy is not a zlib ratio.
     assert fields["entropy_thold"] == "2.4"
     assert "hotwords" not in fields
+
+
+def test_selected_backend_reports_the_engine_that_actually_loaded(monkeypatch):
+    """SS-090: a load-time fallback must be what the interim default reads.
+
+    If whisper.cpp was selected but its server would not start, the engine in
+    hand is faster-whisper, and PARTIAL_MODE_BY_BACKEND must be keyed on that
+    rather than on the selection that was intended.
+    """
+    from engine.transcription import whisper_engine
+
+    class _Loaded:
+        backend = "faster-whisper"
+
+    monkeypatch.setattr(whisper_engine, "_engine", _Loaded())
+    monkeypatch.setattr(whisper_engine, "_select_backend", lambda: "whisper.cpp")
+    assert whisper_engine.selected_backend() == "faster-whisper"
+
+
+def test_selected_backend_falls_back_to_the_selection_before_a_load(monkeypatch):
+    from engine.transcription import whisper_engine
+
+    monkeypatch.setattr(whisper_engine, "_engine", None)
+    monkeypatch.setattr(whisper_engine, "_select_backend", lambda: "whisper.cpp")
+    assert whisper_engine.selected_backend() == "whisper.cpp"
+
+
+def test_a_loaded_engine_without_a_backend_attribute_uses_the_selection(monkeypatch):
+    from engine.transcription import whisper_engine
+
+    class _Nameless:
+        pass
+
+    monkeypatch.setattr(whisper_engine, "_engine", _Nameless())
+    monkeypatch.setattr(whisper_engine, "_select_backend", lambda: "faster-whisper")
+    assert whisper_engine.selected_backend() == "faster-whisper"
