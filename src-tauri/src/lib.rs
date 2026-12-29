@@ -7,13 +7,141 @@ mod commands;
 mod media_import;
 mod sidecar;
 mod song_search;
+mod window_geometry;
 
 use sidecar::{spawn_sidecar, stop_sidecar, SidecarState};
+use window_geometry::{restore_or_fit, MonitorWorkArea, SavedGeometry};
+
+
+/// SS-092: the console window's remembered size and position.
+///
+/// It is kept in memory while the app runs and written once on close, rather
+/// than on every `Moved`/`Resized` event — those fire continuously through a
+/// drag, and a settings file rewritten a hundred times a second is a worse
+/// problem than losing the geometry of a run that crashed.
+#[derive(Default)]
+struct WindowGeometryState(Mutex<Option<SavedGeometry>>);
+
+const WINDOW_STATE_FILE: &str = "window-state.json";
+
+fn window_state_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join(WINDOW_STATE_FILE))
+}
+
+fn read_saved_geometry(app: &tauri::AppHandle) -> Option<SavedGeometry> {
+    let path = window_state_path(app)?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn write_saved_geometry(app: &tauri::AppHandle, geometry: SavedGeometry) {
+    let Some(path) = window_state_path(app) else { return };
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    match serde_json::to_string(&geometry) {
+        Ok(raw) => {
+            if let Err(error) = std::fs::write(&path, raw) {
+                eprintln!("[window] could not save window geometry: {error}");
+            }
+        }
+        Err(error) => eprintln!("[window] could not encode window geometry: {error}"),
+    }
+}
+
+/// Every connected monitor's usable area, in the physical units Tauri reports
+/// them in. The work area excludes the menu bar, the Dock and the taskbar, which
+/// is why it and not the full monitor size is what a window is fitted against.
+fn monitor_work_areas(window: &tauri::WebviewWindow) -> Vec<MonitorWorkArea> {
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let work_area = monitor.work_area();
+            MonitorWorkArea {
+                x: work_area.position.x,
+                y: work_area.position.y,
+                width: work_area.size.width,
+                height: work_area.size.height,
+                scale_factor: monitor.scale_factor(),
+            }
+        })
+        .collect()
+}
+
+/// SS-092: size and place the console window before it is first shown.
+///
+/// `tauri.conf.json` asks for 1920x1080, which is a preference and not a
+/// promise: on a smaller or scaled display that is larger than the screen, and
+/// the window used to open that way every launch with its corners off the
+/// display. The configured size is read back from the window itself so the
+/// config stays the single place it is written down.
+///
+/// The window is configured hidden and shown here, so the operator never sees
+/// it open oversized and snap back. Every path through this function shows the
+/// window, including the ones that fail: a console that is the wrong size is a
+/// nuisance, and a console that never appears is a dead app.
+fn restore_main_window_geometry(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let (preferred_width, preferred_height) = match window.inner_size() {
+        Ok(size) => (f64::from(size.width) / scale, f64::from(size.height) / scale),
+        Err(_) => (1920.0, 1080.0),
+    };
+
+    let monitors = monitor_work_areas(window);
+    let primary = window.primary_monitor().ok().flatten().map(|monitor| {
+        let work_area = monitor.work_area();
+        MonitorWorkArea {
+            x: work_area.position.x,
+            y: work_area.position.y,
+            width: work_area.size.width,
+            height: work_area.size.height,
+            scale_factor: monitor.scale_factor(),
+        }
+    });
+
+    let target = restore_or_fit(
+        read_saved_geometry(app),
+        &monitors,
+        primary.as_ref().or_else(|| monitors.first()),
+        preferred_width,
+        preferred_height,
+    );
+
+    if let Err(error) = window.set_size(tauri::LogicalSize::new(target.width, target.height)) {
+        eprintln!("[window] could not size the console window: {error}");
+    }
+    if let Err(error) = window.set_position(tauri::LogicalPosition::new(target.x, target.y)) {
+        eprintln!("[window] could not place the console window: {error}");
+    }
+    if let Err(error) = window.show() {
+        eprintln!("[window] could not show the console window: {error}");
+    }
+}
+
+/// Read the window's current geometry in logical units, for saving.
+fn current_geometry(window: &tauri::WebviewWindow) -> Option<SavedGeometry> {
+    let scale = window.scale_factor().ok()?;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let size = window.inner_size().ok()?;
+    let position = window.outer_position().ok()?;
+    Some(SavedGeometry {
+        x: f64::from(position.x) / scale,
+        y: f64::from(position.y) / scale,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+    })
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(SidecarState(Mutex::new(None)))
+        .manage(WindowGeometryState::default())
         .manage(song_search::SongSearchRegistry::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
@@ -37,13 +165,39 @@ pub fn run() {
             let managed_audio_dir = managed_audio_dir.to_string_lossy().into_owned();
             let window_handle = app.handle().clone();
             if let Some(window) = app.get_webview_window("main") {
+                restore_main_window_geometry(app.handle(), &window);
+                let geometry_window = window.clone();
                 window.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        if let Some(projector) = window_handle.get_webview_window("projector-output") {
-                            let _ = projector.close();
+                    match event {
+                        // SS-092: remember where the operator put the window.
+                        // Kept in memory here and written once on close.
+                        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                            if let Some(geometry) = current_geometry(&geometry_window) {
+                                if let Ok(mut held) =
+                                    window_handle.state::<WindowGeometryState>().0.lock()
+                                {
+                                    *held = Some(geometry);
+                                }
+                            }
                         }
-                        let _ = window_handle.emit("app://close-requested", ());
+                        WindowEvent::CloseRequested { api, .. } => {
+                            api.prevent_close();
+                            let saved = window_handle
+                                .state::<WindowGeometryState>()
+                                .0
+                                .lock()
+                                .ok()
+                                .and_then(|held| *held)
+                                .or_else(|| current_geometry(&geometry_window));
+                            if let Some(geometry) = saved {
+                                write_saved_geometry(&window_handle, geometry);
+                            }
+                            if let Some(projector) = window_handle.get_webview_window("projector-output") {
+                                let _ = projector.close();
+                            }
+                            let _ = window_handle.emit("app://close-requested", ());
+                        }
+                        _ => {}
                     }
                 });
             }

@@ -281,7 +281,11 @@ describe("projectorOutput display manager", () => {
     await openProjectorOutput(displayB);
 
     const placeCalls = invokeMock.mock.calls.filter(([command]) => command === "place_projector_window");
-    expect(placeCalls).toHaveLength(2);
+    // SS-092: each open places the window twice — once before it is shown and
+    // once after, because a window manager can move a window it was given while
+    // hidden. Two opens, four placements.
+    expect(placeCalls).toHaveLength(4);
+    expect(placeCalls.at(-1)?.[1]).toMatchObject({ x: 1920, width: 2560, height: 1440 });
     expect(useProjectorStore.getState().selectedDisplayId).toBe("display-b");
   });
 
@@ -322,7 +326,8 @@ describe("projectorOutput display manager", () => {
     expect(useProjectorStore.getState().outputStatus).toBe("connected");
     expect(MockWebviewWindow.instances).toHaveLength(1);
     expect(MockWebviewWindow.instances[0]).not.toBe(window);
-    expect(invokeMock.mock.calls.filter(([command]) => command === "place_projector_window")).toHaveLength(2);
+    // Two opens at two placements each (SS-092: again after show).
+    expect(invokeMock.mock.calls.filter(([command]) => command === "place_projector_window")).toHaveLength(4);
   });
 
   it("isProjectorOutputWindow reads the window query param", () => {
