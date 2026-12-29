@@ -7,6 +7,7 @@ import {
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 import { isMacOS } from "./platform";
+import { toLogicalBounds } from "./windowGeometry";
 import { useProjectorStore } from "../stores/projectorStore";
 import type { DisplayInfo, ProjectorOutputSnapshot } from "../types/state";
 import { postProjectorChannelMessage, subscribeProjectorChannel } from "./projectorChannel";
@@ -342,6 +343,18 @@ async function performOpenProjectorOutput(display: DisplayInfo | null): Promise<
     if (!outputWindow) {
       const outputUrl = new URL(window.location.href);
       outputUrl.searchParams.set("window", "projector");
+      // SS-092: `display` carries the monitor's PHYSICAL bounds, and these
+      // options are logical. Creating the window at the physical numbers made a
+      // window twice the screen on a 2x display, which the window manager then
+      // placed off the display entirely — the output only appeared after a
+      // second open re-ran the native positioning on a visible window.
+      const bounds = toLogicalBounds({
+        x: display.x,
+        y: display.y,
+        width: display.width,
+        height: display.height,
+        scaleFactor: display.scaleFactor,
+      });
       outputWindow = new WebviewWindow(PROJECTOR_OUTPUT_LABEL, {
         url: outputUrl.toString(),
         title: "SermonSync Projector Output",
@@ -350,10 +363,10 @@ async function performOpenProjectorOutput(display: DisplayInfo | null): Promise<
         visible: false,
         skipTaskbar: true,
         focus: false,
-        x: display.x,
-        y: display.y,
-        width: display.width,
-        height: display.height,
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
       });
       created = true;
 
@@ -385,6 +398,12 @@ async function performOpenProjectorOutput(display: DisplayInfo | null): Promise<
     if (created && outputBridgeActive) await waitForProjectorOutputReady(readySignal);
     await publishProjectorSnapshot();
     await outputWindow.show();
+    // SS-092: place it again now that it is on screen. A window positioned
+    // while hidden can be moved by the window manager when it is shown — macOS
+    // constrains a window it thinks does not fit, and a display that changed
+    // between creation and show would leave it somewhere stale. Positioning is
+    // idempotent, so the second pass costs nothing when the first one held.
+    await positionOutputWindow(display);
     await raiseAboveSystemChrome(outputWindow);
     if (closeListenerId !== outputCloseListenerId) return;
     lastAppliedDisplayFingerprint = fingerprint;
