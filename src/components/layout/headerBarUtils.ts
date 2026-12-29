@@ -1,7 +1,10 @@
-export type HeaderMenuName = "File" | "Edit" | "View" | "Help";
-export type HeaderMenuEntry =
-  | { kind: "separator" }
-  | { kind: "action"; label: string; shortcut?: string; checked?: boolean; onSelect: () => void };
+/**
+ * SS-091: Tauri accelerator syntax as a Windows or Linux operator reads it.
+ * macOS never needs this — the system menu bar renders accelerators itself.
+ */
+export function formatAccelerator(accelerator: string): string {
+  return accelerator.replace(/CmdOrCtrl/g, "Ctrl");
+}
 
 export function formatElapsed(seconds: number) {
   const safeSeconds = Math.max(0, Math.floor(seconds));

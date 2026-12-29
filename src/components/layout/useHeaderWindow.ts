@@ -1,56 +1,22 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+/**
+ * SS-091: drag and double-click-to-zoom for the app's own header strip.
+ *
+ * The OS draws minimize / maximize / close now, so this no longer offers them.
+ * What it still has to do is make the strip behave like a title bar: on macOS
+ * the Overlay title-bar style puts the webview under the traffic lights, so the
+ * area beside them is ours to drag, and nothing drags it unless the app asks.
+ */
 export function useHeaderWindow() {
   const [isTauriWindow] = useState(() => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
-  const [isMaximized, setIsMaximized] = useState(false);
 
-  useEffect(() => {
-    if (!isTauriWindow) {
-      return;
-    }
-
-    let active = true;
-    const appWindow = getCurrentWindow();
-
-    appWindow.isMaximized().then((value) => {
-      if (active) {
-        setIsMaximized(value);
-      }
-    }).catch(() => {
-      if (active) {
-        setIsMaximized(false);
-      }
-    });
-
-    const handleResize = () => {
-      if (!active || typeof screen === "undefined") return;
-      const widthMatches = Math.abs(window.outerWidth - screen.availWidth) <= 2;
-      const heightMatches = Math.abs(window.outerHeight - screen.availHeight) <= 2;
-      setIsMaximized(widthMatches && heightMatches);
-    };
-    window.addEventListener("resize", handleResize);
-
-    return () => {
-      active = false;
-      window.removeEventListener("resize", handleResize);
-    };
-  }, [isTauriWindow]);
+  const isDragSurface = (target: EventTarget | null) =>
+    target instanceof HTMLElement && !target.closest("button, [data-no-drag='true']");
 
   const handleHeaderMouseDown = async (event: React.MouseEvent<HTMLElement>) => {
-    if (!isTauriWindow || event.button !== 0) {
-      return;
-    }
-
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    if (target.closest("button, [data-no-drag='true']")) {
-      return;
-    }
-
+    if (!isTauriWindow || event.button !== 0 || !isDragSurface(event.target)) return;
     try {
       await getCurrentWindow().startDragging();
     } catch {
@@ -59,52 +25,13 @@ export function useHeaderWindow() {
   };
 
   const handleHeaderDoubleClick = async (event: React.MouseEvent<HTMLElement>) => {
-    if (!isTauriWindow) {
-      return;
-    }
-
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    if (target.closest("button, [data-no-drag='true']")) {
-      return;
-    }
-
-    await handleToggleMaximize();
-  };
-
-  const handleMinimize = async () => {
-    try {
-      await getCurrentWindow().minimize();
-    } catch {
-      // Ignore window API failures outside desktop runtime.
-    }
-  };
-
-  const handleToggleMaximize = async () => {
+    if (!isTauriWindow || !isDragSurface(event.target)) return;
     try {
       await getCurrentWindow().toggleMaximize();
-      setIsMaximized((value) => !value);
     } catch {
       // Ignore window API failures outside desktop runtime.
     }
   };
 
-  const handleClose = async () => {
-    try {
-      await getCurrentWindow().close();
-    } catch {
-      // Ignore window API failures outside desktop runtime.
-    }
-  };
-
-  const windowControls = [
-    { id: "minimize", label: "Minimize", glyph: "−", onClick: handleMinimize, tone: "neutral" },
-    { id: "maximize", label: isMaximized ? "Restore" : "Maximize", glyph: isMaximized ? "❐" : "□", onClick: handleToggleMaximize, tone: "neutral" },
-    { id: "close", label: "Close", glyph: "×", onClick: handleClose, tone: "danger" },
-  ] as const;
-
-  return { isTauriWindow, handleHeaderMouseDown, handleHeaderDoubleClick, windowControls };
+  return { isTauriWindow, handleHeaderMouseDown, handleHeaderDoubleClick };
 }

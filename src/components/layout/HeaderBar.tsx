@@ -1,12 +1,11 @@
-import { MAC_TRAFFIC_LIGHT_INSET, USE_NATIVE_WINDOW_CONTROLS, isMacOS } from "../../lib/platform";
+import { MAC_TRAFFIC_LIGHT_INSET, isMacOS } from "../../lib/platform";
+import type { AppMenuBinding } from "../../app/useAppMenu";
 import type { OverlayMode, SessionStatus, UiTheme } from "../../types/state";
 import { useProjectorStore } from "../../stores/projectorStore";
 import { FeedOverrideControl, ScreenLayoutControl, SettingsButton, ThemeToggle } from "./HeaderControls";
 import { HeaderMenuBar } from "./HeaderMenuBar";
-import { HeaderWindowControls } from "./HeaderWindowControls";
 import { SessionClock } from "./SessionClock";
 import { headerChrome } from "./headerChrome";
-import type { HeaderMenuEntry, HeaderMenuName } from "./headerBarUtils";
 import { useHeaderWindow } from "./useHeaderWindow";
 
 export interface HeaderBarProps {
@@ -20,9 +19,9 @@ export interface HeaderBarProps {
   onSessionEnd: () => void;
   onSync?: () => void;
   onOpenSummary: () => void;
-  onOpenNotes: () => void;
   onOpenSettings: () => void;
-  onOpenPresetDownloads: () => void;
+  /** SS-091: the shared menu model and dispatcher. */
+  appMenu: AppMenuBinding;
 }
 
 export function HeaderBar({
@@ -36,62 +35,17 @@ export function HeaderBar({
   onSessionEnd,
   onSync,
   onOpenSummary,
-  onOpenNotes,
   onOpenSettings,
-  onOpenPresetDownloads,
+  appMenu,
 }: HeaderBarProps) {
   const overlayMode = useProjectorStore((s) => s.overlayMode);
-  const { isTauriWindow, handleHeaderMouseDown, handleHeaderDoubleClick, windowControls } = useHeaderWindow();
+  const { isTauriWindow, handleHeaderMouseDown, handleHeaderDoubleClick } = useHeaderWindow();
   const sessionInProgress = sessionStatus === "active" || sessionStatus === "paused";
-  // The OS now draws the window controls (native decorations per-OS), so the
-  // app hides its own. On macOS the traffic lights overlay the bar's top-left.
-  const showCustomControls = isTauriWindow && !USE_NATIVE_WINDOW_CONTROLS;
+  // SS-091: the OS draws the window controls on every platform now, so the app
+  // draws none of its own. On macOS the real traffic lights are overlaid at the
+  // top-left (Overlay title-bar style), so the bar's left content is inset to
+  // clear them; elsewhere the native title bar sits above this one.
   const macInset = isTauriWindow && isMacOS();
-
-  const menuEntries: Record<HeaderMenuName, HeaderMenuEntry[]> = {
-    File: [
-      { kind: "action", label: "Session Summary", onSelect: onOpenSummary },
-      { kind: "separator" },
-      {
-        kind: "action",
-        label: sessionInProgress ? "End Session" : "Start Session",
-        onSelect: sessionInProgress ? onSessionEnd : onSessionStart,
-      },
-    ],
-    Edit: [
-      { kind: "action", label: "Open Notes", onSelect: onOpenNotes },
-      { kind: "action", label: "Settings", onSelect: onOpenSettings },
-    ],
-    View: [
-      ...([
-        ["widescreen", "Widescreen Slide"],
-        ["lower-third", "Lower Third"],
-        ["split-screen", "Split Screen"],
-      ] as const).map(([mode, label]) => ({
-        kind: "action" as const,
-        label,
-        checked: overlayMode === mode,
-        onSelect: () => onOverlayModeChange(mode),
-      })),
-      { kind: "separator" },
-      ...([
-        ["live", "Live Feed"],
-        ["logo", "Logo Feed"],
-        ["black", "Black Feed"],
-        ["clear", "Clear Feed"],
-      ] as const).map(([mode, label]) => ({
-        kind: "action" as const,
-        label,
-        checked: feedOverride === mode,
-        onSelect: () => onFeedOverrideChange(mode),
-      })),
-    ],
-    Help: [
-      { kind: "action", label: "Download App Presets", onSelect: onOpenPresetDownloads },
-      { kind: "separator" },
-      { kind: "action", label: "Help & About", onSelect: onOpenSettings },
-    ],
-  };
 
   return (
     <>
@@ -101,7 +55,7 @@ export function HeaderBar({
       onDoubleClick={handleHeaderDoubleClick}
       style={{
         display: "grid",
-        gridTemplateColumns: showCustomControls ? "1fr 1fr auto" : "1fr 1fr",
+        gridTemplateColumns: "1fr 1fr",
         alignItems: "center",
         gap: "12px",
         padding: `0 12px 0 ${macInset ? MAC_TRAFFIC_LIGHT_INSET : 12}px`,
@@ -121,8 +75,12 @@ export function HeaderBar({
           color: "var(--fg-base)",
         }}
       >
-        <HeaderMenuBar menuEntries={menuEntries} />
-        <span style={{ width: "1px", height: "14px", background: "var(--border-base)", flexShrink: 0 }} />
+        {appMenu.showInWindowMenu ? (
+          <>
+            <HeaderMenuBar sections={appMenu.sections} onSelect={appMenu.dispatch} />
+            <span style={{ width: "1px", height: "14px", background: "var(--border-base)", flexShrink: 0 }} />
+          </>
+        ) : null}
         <button
           type="button"
           data-no-drag="true"
@@ -216,10 +174,6 @@ export function HeaderBar({
 
         <SettingsButton onOpenSettings={onOpenSettings} />
       </div>
-
-      {showCustomControls ? (
-        <HeaderWindowControls windowControls={windowControls} />
-      ) : null}
     </header>
     </>
   );

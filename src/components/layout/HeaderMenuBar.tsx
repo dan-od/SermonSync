@@ -1,8 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import type { HeaderMenuEntry, HeaderMenuName } from "./headerBarUtils";
+import type { AppMenuActionId, AppMenuSection } from "../../lib/appMenu";
+import { formatAccelerator } from "./headerBarUtils";
 
-export function HeaderMenuBar({ menuEntries }: { menuEntries: Record<HeaderMenuName, HeaderMenuEntry[]> }) {
-  const [openMenu, setOpenMenu] = useState<HeaderMenuName | null>(null);
+/**
+ * SS-091: the in-window menu strip, kept on Windows and Linux where an
+ * in-window menu is the platform convention. It renders the same
+ * `AppMenuSection[]` the macOS system menu bar is built from, so the two
+ * cannot carry different items.
+ *
+ * Predefined items are macOS-only by construction (`buildAppMenu` emits none
+ * for other platforms) — the webview handles Ctrl+C/V/X/A/Z itself there — so
+ * anything that reaches this component is an action with a handler.
+ */
+export function HeaderMenuBar({
+  sections,
+  onSelect,
+}: {
+  sections: AppMenuSection[];
+  onSelect: (id: AppMenuActionId) => void;
+}) {
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,39 +40,40 @@ export function HeaderMenuBar({ menuEntries }: { menuEntries: Record<HeaderMenuN
 
   return (
     <div ref={menuBarRef} style={{ display: "flex", alignItems: "center", gap: 2 }}>
-      {(["File", "Edit", "View", "Help"] as const).map((menu) => (
-        <div key={menu} style={{ position: "relative" }} onMouseEnter={() => {
-          if (openMenu) setOpenMenu(menu);
+      {sections.map((section) => (
+        <div key={section.id} style={{ position: "relative" }} onMouseEnter={() => {
+          if (openMenu) setOpenMenu(section.id);
         }}>
           <button
             type="button"
             className="ss-menubar-trigger"
             data-no-drag="true"
             aria-haspopup="menu"
-            aria-expanded={openMenu === menu}
-            onClick={() => setOpenMenu((current) => current === menu ? null : menu)}
+            aria-expanded={openMenu === section.id}
+            onClick={() => setOpenMenu((current) => current === section.id ? null : section.id)}
           >
-            {menu}
+            {section.label}
           </button>
-          {openMenu === menu ? (
-            <div className="ss-compact-menu ss-menubar-popup" role="menu" aria-label={menu}>
-              {menuEntries[menu].map((entry, index) => entry.kind === "separator" ? (
-                <div key={`${menu}-separator-${index}`} className="ss-menubar-separator" role="separator" />
+          {openMenu === section.id ? (
+            <div className="ss-compact-menu ss-menubar-popup" role="menu" aria-label={section.label}>
+              {section.items.map((entry, index) => entry.kind !== "action" ? (
+                <div key={`${section.id}-separator-${index}`} className="ss-menubar-separator" role="separator" />
               ) : (
                 <button
-                  key={`${menu}-${entry.label}`}
+                  key={`${section.id}-${entry.id}-${index}`}
                   type="button"
                   role="menuitem"
                   className="ss-compact-menu-item ss-menubar-item"
                   data-no-drag="true"
+                  disabled={entry.enabled === false}
                   onClick={() => {
                     setOpenMenu(null);
-                    entry.onSelect();
+                    onSelect(entry.id);
                   }}
                 >
-                  <span className="ss-menubar-check" aria-hidden="true">{entry.checked ? "✓" : ""}</span>
+                  <span className="ss-menubar-check" aria-hidden="true">{entry.checked ? "\u2713" : ""}</span>
                   <span>{entry.label}</span>
-                  {entry.shortcut ? <span className="ss-menubar-shortcut">{entry.shortcut}</span> : null}
+                  {entry.accelerator ? <span className="ss-menubar-shortcut">{formatAccelerator(entry.accelerator)}</span> : null}
                 </button>
               ))}
             </div>

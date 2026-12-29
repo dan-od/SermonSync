@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useState } from "react";
 import { NotesModal } from "../components/NotesModal";
+import type { SettingsTabId } from "../components/Settings/SettingsPanel";
 import { setVadSensitivity } from "../lib/sidecarClient";
 import { useAudioStore, useConfigStore, useSessionStore, useSuggestionStore, useTranscriptionStore } from "../stores";
 import { useOutputTargets } from "./useOutputTargets";
@@ -11,6 +12,7 @@ import type { useAudioShell } from "./useAudioShell";
 export function AppModals({
   hasOpenedSettings,
   isSettingsOpen,
+  settingsTab,
   setIsSettingsOpen,
   isSummaryOpen,
   setIsSummaryOpen,
@@ -25,6 +27,7 @@ export function AppModals({
 }: {
   hasOpenedSettings: boolean;
   isSettingsOpen: boolean;
+  settingsTab?: SettingsTabId;
   setIsSettingsOpen: (open: boolean) => void;
   isSummaryOpen: boolean;
   setIsSummaryOpen: (open: boolean) => void;
@@ -54,6 +57,7 @@ export function AppModals({
         <Suspense fallback={<LazyPanelFallback />}>
           <SettingsPanel
             open={isSettingsOpen}
+            initialTab={settingsTab}
             onClose={() => setIsSettingsOpen(false)}
             uiTheme={theme}
             onUiThemeChange={setTheme}

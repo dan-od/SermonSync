@@ -1,5 +1,6 @@
 import { DEFAULT_TRANSITIONS } from "../lib/transitions";
 import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { postProjectorChannelMessage, subscribeProjectorChannel } from "../lib/projectorChannel";
 import { useTemplateStore } from "../stores/templateStore";
@@ -39,7 +40,80 @@ function snapshotKey(snapshot: ProjectorOutputSnapshot) {
   ].join("|");
 }
 
+/**
+ * SS-091: the way back out of the output window.
+ *
+ * The projector has no chrome by design — a congregation must never see a
+ * title bar — and it is raised above the Dock and the menu bar, so on a
+ * one-screen setup it covers the operator's own console. Escape closes it; the
+ * operator console already watches for that close and returns its output status
+ * to "closed", so File > Close Output Window and the projector desk both come
+ * back to life on their own.
+ *
+ * The window is created unfocused and never takes focus on its own — stealing
+ * focus mid-service would be worse than the problem — so its keydown handler
+ * only hears Escape once something has focused it. A click does that, which is
+ * why the hint comes back on every click as well as for the first few seconds
+ * after it opens: click the screen, read the hint, press Escape. It is never
+ * on screen for more than a few seconds at a time, so a congregation does not
+ * end up reading it.
+ */
+const HINT_MS = 4000;
+
+function useProjectorEscape(): boolean {
+  const [showHint, setShowHint] = useState(true);
+
+  useEffect(() => {
+    let timer = window.setTimeout(() => setShowHint(false), HINT_MS);
+    const showAgain = () => {
+      window.clearTimeout(timer);
+      setShowHint(true);
+      timer = window.setTimeout(() => setShowHint(false), HINT_MS);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      void getCurrentWindow().close().catch(() => undefined);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", showAgain);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", showAgain);
+    };
+  }, []);
+
+  return showHint;
+}
+
+function ProjectorEscapeHint() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        bottom: 24,
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: 9999,
+        padding: "8px 16px",
+        borderRadius: 999,
+        background: "rgba(0, 0, 0, 0.62)",
+        color: "rgba(255, 255, 255, 0.86)",
+        fontFamily: "var(--font-mono, ui-monospace, monospace)",
+        fontSize: 11,
+        letterSpacing: "0.06em",
+        pointerEvents: "none",
+      }}
+    >
+      PRESS ESC TO CLOSE THE OUTPUT WINDOW
+    </div>
+  );
+}
+
 export function ProjectorOutput() {
+  const showEscapeHint = useProjectorEscape();
   const [snapshot, setSnapshot] = useState<ProjectorOutputSnapshot>(EMPTY_SNAPSHOT);
   const [audioProgress, setAudioProgress] = useState<ProjectorAudioProgress | null>(null);
   const activeOverlay = snapshot.overlays?.at(-1);
@@ -98,6 +172,7 @@ export function ProjectorOutput() {
         playback={snapshot.playback}
         audioProgress={audioProgress?.path === snapshot.media?.path ? audioProgress : null}
       />
+      {showEscapeHint ? <ProjectorEscapeHint /> : null}
     </main>
   );
 }
