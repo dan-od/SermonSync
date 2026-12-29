@@ -106,6 +106,26 @@ DEFAULT_CHUNK_OVERLAP = 0.75
 # overlap de-duplicator. One second of speech is ~3 words; 16 is generous
 # headroom and bounds the comparison.
 OVERLAP_TAIL_WORDS = 16
+# SS-084 fix: how many of the tail's trailing words the match may ignore.
+# A chunk's last word IS the overlap's leading edge, and the two passes
+# routinely render it differently — "...of the apocalypse" against "acts of
+# the apostles...", "...headquarters of which" against "headquarters of
+# witches...". An exact suffix/prefix test then matches nothing at all and the
+# whole overlap is duplicated into the transcript. Measured over the SS-087
+# part-3 runs, 40% of Christmas and 67% of Monday mid-speech seams stripped
+# nothing. Dropping one trailing word recovers every seam recorded there.
+OVERLAP_SKIP_TAIL_WORDS = 2
+# Having skipped, the evidence is weaker, so a single matching word no longer
+# counts. The asymmetry is deliberate and runs through all of this: a
+# duplicate left in is untidy, a word wrongly deleted can take a verse
+# reference with it, so every doubtful case keeps the words.
+OVERLAP_MIN_MATCH_AFTER_SKIP = 2
+# Fast English preaching runs about 4 words/second (see loops.py); 6 leaves
+# headroom. The overlap cannot have duplicated more words than fit in its own
+# duration, so a longer repeat is the speaker repeating themselves — "holy,
+# holy, holy", a verse read twice — and must survive. Floored, not rounded up,
+# because the conservative direction is to strip less.
+OVERLAP_MAX_WORDS_PER_SECOND = 6.0
 SHORT_CHUNK_SECONDS = 1.2
 SHORT_CHUNK_MAX_WORDS = 2
 # SS-087: the temperatures a looping chunk is re-decoded at. Above the live
@@ -175,34 +195,84 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[\w']+", text.lower())
 
 
-def strip_overlap_repeat(prev_tail: str, text: str, max_words: int = OVERLAP_TAIL_WORDS) -> str:
-    """Drop from `text` the leading words it repeats from `prev_tail`.
+def overlap_strip_cap(overlap_seconds: float) -> int:
+    """The most words an overlap of this length could itself have duplicated.
+
+    Anything longer is the speaker repeating themselves, not the decoder
+    reading the same audio twice, so it is out of this function's reach.
+    """
+    return max(1, int(overlap_seconds * OVERLAP_MAX_WORDS_PER_SECOND))
+
+
+def overlap_repeat_words(
+    prev_tail: str,
+    text: str,
+    max_strip_words: int | None = None,
+    max_words: int = OVERLAP_TAIL_WORDS,
+) -> int:
+    """How many of `text`'s leading words repeat the end of `prev_tail`.
 
     SS-084: with a chunk overlap the next chunk re-transcribes the last
     fraction of a second of the previous one, so its first words are usually
     ones already shown. Matching is on words with punctuation and case
     stripped, because the two passes see different amounts of context and
-    rarely punctuate the seam the same way. The longest match wins, so a
-    repeat that the second pass heard more of is still removed whole.
+    rarely punctuate the seam the same way.
+
+    The exact suffix/prefix test this started as failed on most real seams,
+    because the previous chunk's final word is the overlap's own leading edge
+    and is often the one word the two passes disagree about. So the match is
+    retried with up to OVERLAP_SKIP_TAIL_WORDS of the tail's trailing words
+    ignored.
+
+    Caution is asymmetric by design. An exact match is tried first and the
+    longest one wins; a match found only after skipping must be at least
+    OVERLAP_MIN_MATCH_AFTER_SKIP words; and nothing beyond `max_strip_words`
+    is ever touched, so deliberate repetition outlives this function. Returns
+    0 whenever the evidence is thin — a duplicate on screen costs the operator
+    far less than a deleted verse reference.
     """
     tail_words = _words(prev_tail)[-max_words:]
     new_words = _words(text)
     if not tail_words or not new_words:
-        return text
-    best = 0
-    for k in range(min(len(tail_words), len(new_words), max_words), 0, -1):
-        if tail_words[-k:] == new_words[:k]:
-            best = k
+        return 0
+    if max_strip_words is None:
+        max_strip_words = overlap_strip_cap(DEFAULT_CHUNK_OVERLAP)
+    cap = min(max_strip_words, len(new_words), max_words)
+    if cap <= 0:
+        return 0
+    for skip in range(OVERLAP_SKIP_TAIL_WORDS + 1):
+        available = tail_words[: len(tail_words) - skip] if skip else tail_words
+        if not available:
             break
-    if best == 0:
+        floor = 1 if skip == 0 else OVERLAP_MIN_MATCH_AFTER_SKIP
+        for k in range(min(len(available), cap), floor - 1, -1):
+            if available[-k:] == new_words[:k]:
+                return k
+    return 0
+
+
+def text_after_words(text: str, n: int) -> str:
+    """`text` with its first `n` words removed, keeping its own spacing."""
+    if n <= 0:
         return text
-    # Walk the original string past `best` words, keeping its own spacing.
     cut = 0
     for seen, m in enumerate(re.finditer(r"[\w']+", text), start=1):
         cut = m.end()
-        if seen == best:
+        if seen == n:
             break
     return text[cut:].lstrip(" ,.;:-\u2014")
+
+
+def strip_overlap_repeat(
+    prev_tail: str,
+    text: str,
+    max_words: int = OVERLAP_TAIL_WORDS,
+    max_strip_words: int | None = None,
+) -> str:
+    """Drop from `text` the leading words it repeats from `prev_tail`."""
+    return text_after_words(
+        text, overlap_repeat_words(prev_tail, text, max_strip_words, max_words)
+    )
 
 
 def pcm16_to_float(data: bytes):
@@ -1035,27 +1105,51 @@ class StreamingTranscriber:
                 ],
             )
         # SS-084: when this chunk opened with audio the previous one already
-        # transcribed, its first words are usually a repeat. Only the first
-        # surviving segment can hold them — the overlap is under a second and
-        # segments are phrase-sized.
+        # transcribed, its first words are usually a repeat.
+        #
+        # SS-084 fix: the repeat is counted once, over the chunk's surviving
+        # text as a whole, and then spent across the segments in order. It used
+        # to be charged to the first surviving segment alone, so a repeat that
+        # ran past the end of a short leading segment ("Yeah.") left the rest of
+        # itself on screen.
         prev_tail = self._overlap_tail
-        pending_overlap = overlap_bytes > 0 and bool(prev_tail)
-        if self.chunk_overlap_seconds > 0 and not stale:
-            spoken = " ".join(
-                seg["text"] for seg in segments if seg["text"] and not seg.get("dropped")
+        overlap_budget = 0
+        if (
+            self.chunk_overlap_seconds > 0
+            and not stale
+            and overlap_bytes > 0
+            and prev_tail
+        ):
+            overlap_budget = overlap_repeat_words(
+                prev_tail,
+                " ".join(
+                    seg["text"] for seg in segments
+                    if seg["text"] and not seg.get("dropped")
+                ),
+                overlap_strip_cap(self.chunk_overlap_seconds),
             )
-            self._overlap_tail = spoken or self._overlap_tail
+        # SS-084 fix: what the next seam matches against is what was actually
+        # broadcast, collected below. It used to be assigned here, from the
+        # pre-dedupe text, so every seam was compared with a transcript that
+        # included words already stripped out of the one the operator saw.
+        shown: list[str] = []
         for seg in segments:
             # Re-checked per segment: a reset can land during any await below.
             if epoch != self._epoch:
                 return
             if not seg["text"] or seg.get("dropped"):
                 continue
-            if pending_overlap:
-                pending_overlap = False
-                seg["text"] = strip_overlap_repeat(prev_tail, seg["text"])
+            if overlap_budget > 0:
+                before = len(_words(seg["text"]))
+                seg["text"] = text_after_words(seg["text"], overlap_budget)
+                overlap_budget -= before - len(_words(seg["text"]))
                 if not seg["text"]:
+                    # Wholly a repeat; what is left of the budget carries on
+                    # into the next segment.
                     continue
+                # The repeat ended inside this segment, so the rest is speech.
+                overlap_budget = 0
+            shown.append(seg["text"])
             self._final_tail = (self._final_tail + " " + seg["text"])[-FINAL_TAIL_CHARS * 2:]
             payload = {
                 "type": "transcription",
@@ -1115,6 +1209,8 @@ class StreamingTranscriber:
             ):
                 if not await self._emit_sentence(sentence, epoch):
                     return
+        if self.chunk_overlap_seconds > 0 and not stale:
+            self._overlap_tail = " ".join(shown) or self._overlap_tail
 
 
 streaming_transcriber = StreamingTranscriber()

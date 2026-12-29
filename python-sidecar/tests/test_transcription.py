@@ -544,3 +544,189 @@ def test_a_cut_keeps_the_tail_as_the_head_of_the_next_chunk():
 )
 def test_the_overlap_dedupe_drops_only_the_repeated_words(prev, text, expected):
     assert streaming.strip_overlap_repeat(prev, text) == expected
+
+
+# --- SS-084 fix: the overlap dedupe under-removed ---------------------------
+#
+# Measured over the SS-087 part-3 runs: on mid-speech (`ceiling`) seams the
+# dedupe stripped nothing at all on 40 % of Christmas seams and 67 % of
+# Monday's, because it demanded an exact suffix/prefix word match and the
+# previous chunk's final word — the overlap's own leading edge — is the one
+# word the two passes most often disagree about. The transcript came out
+# 12-16 % longer than the caption reference, with insertions roughly tripled
+# (anchor: 9 -> 122) and WER inflated by about 0.07.
+#
+# Every `prev` / `text` pair below is a real seam taken from those runs'
+# events.jsonl, not an invented one.
+
+
+@pytest.mark.parametrize(
+    "prev, text, expected",
+    [
+        # One garbled trailing word ("by" for "baptized") used to defeat the
+        # whole match, leaving "and is" on screen twice.
+        (
+            "christ he who believes and is by",
+            "and is baptized shall be saved",
+            "baptized shall be saved",
+        ),
+        # "apocalypse" for "apostles".
+        (
+            "you will find in the acts of the apocalypse",
+            "acts of the apostles from acts chapter 2",
+            "apostles from acts chapter 2",
+        ),
+        # "which" for "witches". Note the later "headquarters" survives: only
+        # the leading repeat goes.
+        (
+            "that is the headquarters of which",
+            "headquarters of witches i said is that headquarters",
+            "witches i said is that headquarters",
+        ),
+        # "receive" for "receiving".
+        (
+            "prospered being heard not just receive",
+            "not just receiving healing",
+            "receiving healing",
+        ),
+        # This one the exact match already handled; it must keep working.
+        ("god the father", "father the son", "the son"),
+    ],
+)
+def test_the_overlap_dedupe_tolerates_one_garbled_tail_word(prev, text, expected):
+    assert streaming.strip_overlap_repeat(prev, text) == expected
+
+
+@pytest.mark.parametrize(
+    "prev, text",
+    [
+        # A single word matching only after trailing words were skipped is thin
+        # evidence — "peace" here is the speaker's, not the decoder's — so
+        # OVERLAP_MIN_MATCH_AFTER_SKIP keeps it.
+        ("he spoke peace unto", "peace be still"),
+        # Deliberate repetition longer than an overlap could hold: a verse read
+        # twice survives whole, because nothing beyond the cap is reachable.
+        (
+            "for god so loved the world that he gave his only begotten son",
+            "for god so loved the world that he gave his only begotten son "
+            "that whosoever believeth",
+        ),
+        # Still nothing in common: left alone.
+        ("and he said unto them", "verily verily I say"),
+    ],
+)
+def test_the_overlap_dedupe_leaves_speech_that_was_really_said(prev, text):
+    """Biased on purpose: a duplicate on screen is untidy, a deleted word can
+    take a verse reference with it. Every doubtful seam keeps its words."""
+    assert streaming.strip_overlap_repeat(prev, text) == text
+
+
+def test_the_overlap_dedupe_never_strips_more_than_the_overlap_could_hold():
+    """Call and response — "be of good cheer" twice over — is bounded by the
+    cap, so at worst one overlap's worth goes and the rest stays.
+
+    A one-word rhetorical repeat sitting exactly on a seam is genuinely
+    indistinguishable from an overlap repeat by text alone; the cap is what
+    bounds the damage, which is why it is derived from the overlap's duration
+    rather than from OVERLAP_TAIL_WORDS.
+    """
+    prev = "be of good cheer be of good cheer"
+    text = "be of good cheer be of good cheer for i have overcome"
+    cap = streaming.overlap_strip_cap(streaming.DEFAULT_CHUNK_OVERLAP)
+    assert streaming.overlap_repeat_words(prev, text) == cap
+    out = streaming.strip_overlap_repeat(prev, text)
+    assert out == "be of good cheer for i have overcome"
+    assert "cheer" in out
+
+
+def test_the_overlap_strip_cap_follows_the_overlap_length():
+    assert streaming.overlap_strip_cap(0.75) == 4
+    assert streaming.overlap_strip_cap(2.0) == 12
+    # Never zero: an overlap short enough to floor to nothing can still have
+    # duplicated the one word it holds.
+    assert streaming.overlap_strip_cap(0.01) == 1
+
+
+class _ScriptedEngine:
+    """Returns the segments a test hands it, so the emit path can be driven."""
+
+    is_mock = True
+    model_size = "scripted"
+    device = "cpu"
+    compute_type = "n/a"
+    backend = "scripted"
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def transcribe(self, audio, language=None, temperature=None, **hints):
+        return [
+            {
+                "text": t, "start": float(i), "end": float(i + 1),
+                "confidence": 0.9, "no_speech_prob": 0.0, "language": "en",
+            }
+            for i, t in enumerate(self.texts)
+        ]
+
+
+def _emit_once(monkeypatch, texts, prev_tail, overlap_bytes):
+    """Run one chunk through _infer_and_emit; return (broadcast texts, tail).
+
+    The engine is restored afterwards: a scripted backend left in the module
+    global leaks into anything that reports engine configuration.
+    """
+    previous = whisper_engine._engine
+    monkeypatch.setattr(whisper_engine, "_engine", previous, raising=False)
+    whisper_engine.set_engine(_ScriptedEngine(texts))
+    sent = []
+
+    async def fake_broadcast(payload):
+        if payload.get("is_final"):
+            sent.append(payload["text"])
+
+    monkeypatch.setattr(streaming.manager, "broadcast_json", fake_broadcast)
+    st = streaming.StreamingTranscriber(chunk_overlap_seconds=0.75)
+    st.matching_enabled = False
+    st.hallucination_filter = False
+    st.loop_filter = False
+    st._overlap_tail = prev_tail
+    pcm = float_to_pcm16(np.full(16000 * 3, 0.1, dtype="float32"))
+    asyncio.run(
+        st._infer_and_emit(pcm, time.time(), seq=7, overlap_bytes=overlap_bytes)
+    )
+    return sent, st._overlap_tail
+
+
+def test_a_repeat_running_past_a_short_segment_is_still_removed(monkeypatch):
+    """The repeat is counted over the chunk and spent across its segments.
+
+    It used to be charged to the first surviving segment alone, so a repeat
+    that outran a short leading segment left the remainder of itself on
+    screen.
+    """
+    sent, _ = _emit_once(
+        monkeypatch, ["kingdom", "of heaven indeed"],
+        prev_tail="the kingdom of heaven", overlap_bytes=16000,
+    )
+    assert sent == ["indeed"]
+
+
+def test_the_next_seam_matches_what_was_broadcast_not_the_raw_decode(monkeypatch):
+    """`_overlap_tail` used to be assigned from the pre-dedupe text, so each
+    seam was compared against a transcript nobody ever saw."""
+    _, tail = _emit_once(
+        monkeypatch, ["kingdom", "of heaven indeed"],
+        prev_tail="the kingdom of heaven", overlap_bytes=16000,
+    )
+    assert tail == "indeed"
+
+
+def test_a_seam_that_carried_no_overlap_is_never_stripped(monkeypatch):
+    """A `pause` cut carries silence across the seam, so there is nothing to
+    dedupe even when the words look like a repeat — and a speaker who really
+    did repeat themselves keeps both halves."""
+    sent, _ = _emit_once(
+        monkeypatch, ["the kingdom of heaven is at hand"],
+        prev_tail="the kingdom of heaven", overlap_bytes=0,
+    )
+    assert sent == ["the kingdom of heaven is at hand"]
