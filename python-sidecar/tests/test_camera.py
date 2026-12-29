@@ -9,7 +9,19 @@ import pytest
 from api import camera
 from fastapi import HTTPException
 
+# SS-089: these two drive the V4L2 ioctl paths by patching camera.fcntl.ioctl.
+# fcntl is Linux-only, so api.camera sets `fcntl = None` elsewhere and the
+# production code short-circuits on `if fcntl is None` before reaching an ioctl.
+# That leaves no attribute to patch, so off Linux these fail on the monkeypatch
+# itself rather than on the behaviour they are checking — the behaviour they
+# cover cannot occur on this platform at all.
+requires_v4l2 = pytest.mark.skipif(
+    camera.fcntl is None,
+    reason="V4L2 ioctl paths need fcntl, which exists only on Linux",
+)
 
+
+@requires_v4l2
 def test_metadata_node_is_not_a_video_capture(monkeypatch):
     monkeypatch.setattr(camera.os, "open", lambda *_args: 42)
     monkeypatch.setattr(camera.os, "close", lambda _fd: None)
@@ -27,6 +39,7 @@ def test_metadata_node_is_not_a_video_capture(monkeypatch):
     assert camera._is_capture_device("/dev/video1") is True
 
 
+@requires_v4l2
 def test_mjpeg_input_is_detected_without_opening_a_stream(monkeypatch):
     monkeypatch.setattr(camera.os, "open", lambda *_args: 42)
     monkeypatch.setattr(camera.os, "close", lambda _fd: None)

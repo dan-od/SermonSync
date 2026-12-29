@@ -30,7 +30,9 @@ def _write_wav(path, seconds=1.0, rate=44100, channels=2, freq=440.0):
 
 def test_prepare_local_file_finds_sidecar_captions(tmp_path):
     wav = _write_wav(tmp_path / "Sunday Sermon.wav")
-    (tmp_path / "Sunday Sermon.vtt").write_text("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n")
+    (tmp_path / "Sunday Sermon.vtt").write_text(
+        "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n", encoding="utf-8"
+    )
     prepared = fs.prepare_source(str(wav))
     assert prepared.title == "Sunday Sermon"
     assert prepared.source_id == "sunday-sermon"
@@ -136,14 +138,17 @@ def test_feed_controller_records_a_run(tmp_path, monkeypatch):
         vad.set_detector(None)
 
     assert controller.state == "stopped", controller.error
-    events = [json.loads(x) for x in (controller.run_dir / "events.jsonl").read_text().splitlines()]
+    events = [
+        json.loads(x)
+        for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     kinds = {e["type"] for e in events}
     assert {"run_start", "frame_state", "chunk", "inference", "run_end"} <= kinds
     chunks = [e for e in events if e["type"] == "chunk"]
     # Each chunk maps back onto the source audio it came from.
     assert all(c["intervals"] for c in chunks)
     assert chunks[0]["audio_start"] < 0.6
-    meta = json.loads((controller.run_dir / "meta.json").read_text())
+    meta = json.loads((controller.run_dir / "meta.json").read_text(encoding="utf-8"))
     assert meta["request"]["label"] == "unit clip"
     assert meta["engine"]["is_mock"] is True
 
@@ -168,7 +173,7 @@ def test_cached_url_replays_when_the_host_refuses_metadata(tmp_path, monkeypatch
         captions_kind="auto",
         url=url,
     )
-    (entry / "meta.json").write_text(json.dumps(prepared.to_dict()))
+    (entry / "meta.json").write_text(json.dumps(prepared.to_dict()), encoding="utf-8")
 
     class _Refuses:
         def __init__(self, *a, **kw):
@@ -241,7 +246,7 @@ def test_cached_entry_survives_a_moved_checkout(tmp_path):
         "title": "Moved checkout",
         "source_id": "youtube-abc123",
         "media_duration": 123.0,
-    }))
+    }), encoding="utf-8")
 
     found = _cached_by_url("https://www.youtube.com/watch?v=abc123", tmp_path)
 
@@ -267,7 +272,7 @@ def test_cached_entry_without_audio_is_not_claimed(tmp_path):
         "title": "No audio",
         "source_id": "youtube-def456",
         "media_duration": 1.0,
-    }))
+    }), encoding="utf-8")
 
     assert _cached_by_url("https://www.youtube.com/watch?v=def456", tmp_path) is None
 
@@ -286,7 +291,7 @@ def test_missing_caption_track_is_not_silently_swapped(tmp_path):
     entry = tmp_path / "youtube-ghi789"
     entry.mkdir()
     (entry / "audio.webm").write_bytes(b"audio")
-    (entry / "captions_auto.en-orig.vtt").write_text("WEBVTT\n")
+    (entry / "captions_auto.en-orig.vtt").write_text("WEBVTT\n", encoding="utf-8")
     (entry / "meta.json").write_text(json.dumps({
         "source": "https://www.youtube.com/watch?v=ghi789",
         "url": "https://www.youtube.com/watch?v=ghi789",
@@ -296,7 +301,7 @@ def test_missing_caption_track_is_not_silently_swapped(tmp_path):
         "captions_lang": "en-XYZ",
         "title": "Swapped captions",
         "source_id": "youtube-ghi789",
-    }))
+    }), encoding="utf-8")
 
     found = _cached_by_url("https://www.youtube.com/watch?v=ghi789", tmp_path)
 
@@ -320,7 +325,7 @@ def test_entry_with_no_captions_on_disk_replays_without_them(tmp_path):
         "captions_kind": "auto",
         "title": "No captions",
         "source_id": "youtube-jkl012",
-    }))
+    }), encoding="utf-8")
 
     found = _cached_by_url("https://www.youtube.com/watch?v=jkl012", tmp_path)
 

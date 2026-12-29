@@ -214,7 +214,7 @@ def _cached_by_url(url: str, cache_dir: Path) -> PreparedSource | None:
         return None
     for meta_path in sorted(cache_dir.glob("*/meta.json")):
         try:
-            cached = PreparedSource(**json.loads(meta_path.read_text()))
+            cached = PreparedSource(**json.loads(meta_path.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             continue
         if cached.url != url and cached.source != url:
@@ -247,7 +247,7 @@ def _prepare_url(url: str, cache_dir: Path) -> PreparedSource:
     meta_path = target / "meta.json"
 
     if meta_path.is_file():
-        cached = PreparedSource(**json.loads(meta_path.read_text()))
+        cached = PreparedSource(**json.loads(meta_path.read_text(encoding="utf-8")))
         rebased = _rebase_cached_entry(cached, meta_path)
         if rebased is not None:
             return rebased
@@ -303,7 +303,7 @@ def _prepare_url(url: str, cache_dir: Path) -> PreparedSource:
         media_duration=info.get("duration") or probe_duration(audio),
         uploaded_vs_auto_agreement=check,
     )
-    meta_path.write_text(json.dumps(prepared.to_dict(), indent=2))
+    meta_path.write_text(json.dumps(prepared.to_dict(), indent=2), encoding="utf-8")
     return prepared
 
 

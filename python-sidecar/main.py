@@ -9,9 +9,10 @@ import logging
 import multiprocessing
 import os
 import re
+import sys
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
@@ -35,6 +36,19 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from ws_hub import manager
+
+if os.name == "nt":
+    # Windows gives the process the console codepage -- cp1252 on this machine --
+    # so logging a non-ASCII character destroys it before it is ever written. The
+    # frozen sidecar logged "No CUDA found <U+FFFD> running Whisper on CPU": the em dash
+    # in the source became a replacement character on the way out. UTF-8 here
+    # keeps log text intact; errors="replace" means a stream that still cannot
+    # take a character degrades the line instead of raising inside logging.
+    # Windows only, so the macOS and Linux paths keep the encodings they have.
+    for _stream in (sys.stdout, sys.stderr):
+        # A frozen app started without a console has no stream to fix.
+        with suppress(AttributeError, ValueError, OSError):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
 
 logging.basicConfig(
     level=logging.INFO,

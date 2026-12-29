@@ -106,7 +106,7 @@ class _BookEntry:
 @lru_cache(maxsize=1)
 def _book_trie() -> dict:
     """Token-sequence trie: {token: {..., None: [_BookEntry, ...]}}."""
-    doc = json.loads(BOOKS_PATH.read_text())
+    doc = json.loads(BOOKS_PATH.read_text(encoding="utf-8"))
     ordinals = {int(k): v for k, v in doc["ordinals"].items()}
     trie: dict = {}
 

@@ -45,3 +45,18 @@ glib = "0.18"
 # which leaves uvicorn running as an orphan; a real SIGKILL does not.
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal"] }
+
+# SS-089: Job Objects, so closing or killing the app takes the whole sidecar
+# process tree with it. Child::kill() is a TerminateProcess on the direct child
+# only, which leaves uvicorn holding port 8000; and no exit-time cleanup can
+# cover the app being killed from Task Manager, because nothing of ours runs.
+# A job created with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE is enforced by the
+# kernel when the last handle closes, which happens however the app dies.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    # CreateJobObjectW takes SECURITY_ATTRIBUTES, which lives behind this.
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
