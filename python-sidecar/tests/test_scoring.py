@@ -95,7 +95,9 @@ def _write_run(tmp_path, vtt=HUMAN_VTT, kind="human", extra_events=()):
         *extra_events,
         _ev("run_end", 25.0, frames=1000),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (run / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
     return run
 
 
@@ -285,7 +287,9 @@ def test_fixture_latency_is_measured_from_the_end_of_the_spoken_reference(tmp_pa
     run_dir = _write_run(tmp_path, vtt=REF_LINE_VTT, kind="auto")
     # "john chapter three sixteen" runs 1.0 -> 3.9; the fixture records the
     # start. The suggestion is emitted at t=6.0 in the synthetic run.
-    (run_dir / "expected_refs.json").write_text(json.dumps([{"ref": "John 3:16", "t": 1.2}]), encoding="utf-8")
+    (run_dir / "expected_refs.json").write_text(
+        json.dumps([{"ref": "John 3:16", "t": 1.2}]), encoding="utf-8"
+    )
     scoring.score_run_dir(run_dir)
 
     details = json.loads((run_dir / "details.json").read_text(encoding="utf-8"))

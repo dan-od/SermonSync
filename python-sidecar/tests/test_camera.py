@@ -9,7 +9,6 @@ import pytest
 from api import camera
 from fastapi import HTTPException
 
-
 # SS-089: these two drive the V4L2 ioctl paths by patching camera.fcntl.ioctl.
 # fcntl is Linux-only, so api.camera sets `fcntl = None` elsewhere and the
 # production code short-circuits on `if fcntl is None` before reaching an ioctl.

@@ -30,7 +30,9 @@ def _write_wav(path, seconds=1.0, rate=44100, channels=2, freq=440.0):
 
 def test_prepare_local_file_finds_sidecar_captions(tmp_path):
     wav = _write_wav(tmp_path / "Sunday Sermon.wav")
-    (tmp_path / "Sunday Sermon.vtt").write_text("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n", encoding="utf-8")
+    (tmp_path / "Sunday Sermon.vtt").write_text(
+        "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n", encoding="utf-8"
+    )
     prepared = fs.prepare_source(str(wav))
     assert prepared.title == "Sunday Sermon"
     assert prepared.source_id == "sunday-sermon"
@@ -136,7 +138,10 @@ def test_feed_controller_records_a_run(tmp_path, monkeypatch):
         vad.set_detector(None)
 
     assert controller.state == "stopped", controller.error
-    events = [json.loads(x) for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    events = [
+        json.loads(x)
+        for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     kinds = {e["type"] for e in events}
     assert {"run_start", "frame_state", "chunk", "inference", "run_end"} <= kinds
     chunks = [e for e in events if e["type"] == "chunk"]

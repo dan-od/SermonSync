@@ -202,7 +202,10 @@ def test_controller_seek_is_recorded_and_scored(tmp_path, monkeypatch):
     jumped_from = status["last_seek"]["from"]
     assert 1.0 <= jumped_from < 3.0
 
-    events = [json.loads(x) for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    events = [
+        json.loads(x)
+        for x in (controller.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     (seek,) = [e for e in events if e["type"] == "seek"]
     assert seek["to"] == 6.0 and seek["t"] == seek["from"] == pytest.approx(jumped_from, abs=0.01)
     end = events[-1]
@@ -257,7 +260,9 @@ def _seeked_run(tmp_path):
              "stage": 0, "confidence": 0.95}]}),
         ev("run_end", 24.0, frames=600, end_position=24.0, seeks=1),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (run / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
     return run
 
 
@@ -357,7 +362,9 @@ def test_backward_seek_scores_in_source_order(tmp_path):
         ev("inference", 5.0, seq=2, segments=[{"text": "Good morning church, please be seated"}]),
         ev("run_end", 4.0, end_position=4.0, seeks=1),
     ]
-    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (run / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
     scoring.score_run_dir(run)
     m = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
     assert m["run"]["window"] == [0.0, 25.0]

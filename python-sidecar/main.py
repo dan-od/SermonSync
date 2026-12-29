@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
@@ -46,11 +46,9 @@ if os.name == "nt":
     # take a character degrades the line instead of raising inside logging.
     # Windows only, so the macOS and Linux paths keep the encodings they have.
     for _stream in (sys.stdout, sys.stderr):
-        try:
+        # A frozen app started without a console has no stream to fix.
+        with suppress(AttributeError, ValueError, OSError):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError, OSError):
-            # No console at all (pythonw, a detached service): nothing to fix.
-            pass
 
 logging.basicConfig(
     level=logging.INFO,
