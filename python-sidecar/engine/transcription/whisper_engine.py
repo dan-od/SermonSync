@@ -3,6 +3,12 @@
 Mac (Apple Silicon): mlx-whisper — Metal-native, no CTranslate2 needed.
 Windows/Linux (CUDA): faster-whisper — CTranslate2, auto-picks compute_type
     per GPU via ctranslate2.get_supported_compute_types().
+Windows/Linux (Vulkan, SS-090): whisper.cpp — the only GPU path for AMD and
+    Intel graphics, since CTranslate2 has CUDA and nothing else. Chosen only
+    where a race has measured it faster on that device, never from the mere
+    presence of a Vulkan device: whisper.cpp on a weak iGPU is plausibly slower
+    than faster-whisper on the CPU, and the machines that would lose are the
+    ones with the least room to lose. See engine.transcription.backend_probe.
 
 Model selection priority:
     1. env WHISPER_MODEL (set by Tauri or operator)
@@ -75,6 +81,17 @@ def _accelerated() -> bool:
     """True when a GPU backend will actually carry the inference."""
     if _is_apple_silicon() and importlib.util.find_spec("mlx_whisper") is not None:
         return True
+    # SS-090: a measured whisper.cpp verdict means Vulkan is carrying it, and
+    # has been timed doing so. An *unmeasured* Vulkan device does not count —
+    # that is the guess this backend's selection exists to avoid.
+    if _engine is not None:
+        return getattr(_engine, "backend", "") == "whisper.cpp"
+    try:
+        from engine.transcription import backend_probe
+        if backend_probe.decide(_configured_model())[0] == backend_probe.BACKEND_WHISPERCPP:
+            return True
+    except Exception:
+        pass
     try:
         return _pick_device_faster_whisper()[0] != "cpu"
     except Exception:
@@ -89,6 +106,24 @@ def accelerated() -> bool:
     a CUDA-library check on Windows/Linux; call it at startup, not at import.
     """
     return _accelerated()
+
+
+def selected_backend() -> str:
+    """Which backend will actually carry the inference.
+
+    The loaded engine's own backend once one exists, so a fallback that fired
+    at load time is reflected here rather than the selection that was intended.
+    Falls back to the selection before anything is loaded.
+
+    SS-090: public because the interim-pass default is now stated per backend
+    rather than derived from accelerated() — see
+    streaming.PARTIAL_MODE_BY_BACKEND.
+    """
+    if _engine is not None:
+        loaded = getattr(_engine, "backend", "")
+        if loaded:
+            return loaded
+    return _select_backend()
 
 
 def _code_default_model() -> str:
@@ -475,6 +510,10 @@ WhisperEngine = FasterWhisperEngine
 _engine = None
 _engine_error: str | None = None
 _partial_engines: dict[str, object] = {}
+# SS-090: why whisper.cpp is not running when it was the selected backend.
+# Surfaced in engine_status(), because a GPU backend that silently became a CPU
+# one is the failure an operator needs told, not left to infer from latency.
+_backend_fallback_reason: str | None = None
 
 # Models the interim ("partial") passes may use instead of the main model.
 PARTIAL_MODELS = ("tiny.en", "base.en")
@@ -497,14 +536,30 @@ def get_partial_engine(model: str):
 
 
 def _select_backend() -> str:
-    """Pick the best available backend for this platform."""
+    """Pick the best available backend for this platform.
+
+    Apple Silicon keeps mlx-whisper and NVIDIA keeps faster-whisper on CUDA,
+    neither of which is replaced on a guess. Windows and Linux without CUDA may
+    get whisper.cpp on Vulkan — but only where a race has actually measured it
+    faster on this device. See engine.transcription.backend_probe for why
+    "a Vulkan device exists" is not enough.
+    """
     if _is_apple_silicon():
         try:
             import mlx_whisper  # noqa: F401
             return "mlx-whisper"
         except ImportError:
             logger.info("mlx-whisper not installed, falling back to faster-whisper")
-    return "faster-whisper"
+        return "faster-whisper"
+    if _pick_device_faster_whisper()[0] == "cuda":
+        return "faster-whisper"
+    try:
+        from engine.transcription import backend_probe
+        return backend_probe.decide(_configured_model())[0]
+    except Exception as exc:
+        # Selection must never be the reason the sidecar cannot transcribe.
+        logger.warning("backend selection fell back to faster-whisper (%s)", exc)
+        return "faster-whisper"
 
 
 def _mock_allowed() -> bool:
@@ -512,11 +567,26 @@ def _mock_allowed() -> bool:
 
 
 def _load_real_engine():
-    if _select_backend() == "mlx-whisper":
+    backend = _select_backend()
+    if backend == "mlx-whisper":
         try:
             return MLXWhisperEngine.load()
         except Exception as exc:
             logger.warning("mlx-whisper unavailable (%s); trying faster-whisper", exc)
+    elif backend == "whisper.cpp":
+        try:
+            from engine.transcription.whispercpp_server import WhisperCppEngine
+            return WhisperCppEngine.load()
+        except Exception as exc:
+            # Loudly: the operator chose, or was measured into, a GPU backend
+            # and is now getting the CPU one. engine_status() repeats it.
+            logger.error(
+                "WHISPER BACKEND UNAVAILABLE: whisper.cpp was selected for this "
+                "machine but would not load (%s) — falling back to faster-whisper CPU",
+                exc,
+            )
+            global _backend_fallback_reason
+            _backend_fallback_reason = f"{type(exc).__name__}: {exc}"
     return FasterWhisperEngine.load()
 
 
@@ -617,6 +687,8 @@ def engine_status() -> dict:
 
     if backend == "mlx-whisper":
         device, compute_type = "metal", "float16"
+    elif backend == "whisper.cpp":
+        device, compute_type = "vulkan", "fp16"
     else:
         device, compute_type = _pick_device_faster_whisper()
 
@@ -633,6 +705,12 @@ def engine_status() -> dict:
         "degraded": None,
         "load_error": _engine_error,
         "latency_warning": latency_warning(),
+        # SS-090. `missing_fields` names segment fields this backend cannot
+        # supply: a filter reading one of them is not failing, it is disabled,
+        # and that has to be visible rather than inferred from a quiet log.
+        "missing_fields": [],
+        "backend_fallback_reason": _backend_fallback_reason,
+        "backend_probe": _probe_status(),
     }
     if _engine is not None:
         status["loaded_model"] = getattr(_engine, "model_size", "unknown")
@@ -641,7 +719,36 @@ def engine_status() -> dict:
         status["is_mock"] = getattr(_engine, "is_mock", True)
         status["degraded"] = getattr(_engine, "degraded", False)
         status["backend"] = getattr(_engine, "backend", backend)
+        status["missing_fields"] = list(getattr(_engine, "missing_fields", ()) or ())
+        if getattr(_engine, "fell_back", False):
+            status["backend_fallback_reason"] = getattr(_engine, "fallback_reason", None)
+    elif backend == "whisper.cpp":
+        from engine.transcription.whispercpp_server import MISSING_FIELDS
+        status["missing_fields"] = list(MISSING_FIELDS)
     return status
+
+
+def _probe_status() -> dict | None:
+    """What the measured backend race has decided, if anything."""
+    try:
+        from engine.transcription import backend_probe
+        return backend_probe.probe_state(_configured_model())
+    except Exception as exc:
+        return {"state": "error", "error": f"{type(exc).__name__}: {exc}"}
+
+
+def start_backend_probe() -> bool:
+    """Race the backends in the background when this device has no verdict.
+
+    Called once at startup. Separate from engine_status(), which must stay free
+    of side effects — a status call must never start a 30 s benchmark.
+    """
+    try:
+        from engine.transcription import backend_probe
+        return backend_probe.start_background_probe(_configured_model())
+    except Exception as exc:
+        logger.warning("could not start the backend probe (%s)", exc)
+        return False
 
 
 def log_engine_configuration() -> None:
@@ -653,6 +760,8 @@ def log_engine_configuration() -> None:
 
     if backend == "mlx-whisper":
         device, compute_type = "metal", "float16"
+    elif backend == "whisper.cpp":
+        device, compute_type = "vulkan", "fp16"
     else:
         device, compute_type = _pick_device_faster_whisper()
 
@@ -662,3 +771,12 @@ def log_engine_configuration() -> None:
         backend, configured, source, device, compute_type,
         "->".join(chain),
     )
+    probe = _probe_status() or {}
+    if probe.get("state") not in (None, "not-applicable", "unavailable"):
+        logger.warning(
+            "WHISPER BACKEND SELECTION: %s (devices=%s candidate=%s verdict=%s)",
+            probe.get("state"),
+            ", ".join(d["name"] for d in probe.get("vulkan_devices") or []) or "none",
+            probe.get("candidate_device") or "none",
+            (probe.get("verdict") or {}).get("reason", "none"),
+        )

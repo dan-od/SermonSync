@@ -44,6 +44,50 @@ def _hangover_seconds() -> float:
 # on a small model so they stop competing with finals for compute.
 PARTIAL_MODES = ("main", "off", "tiny.en", "base.en")
 
+# SS-090: the interim default per backend, stated outright instead of derived
+# from accelerated(). SS-082's rule was "tiny.en when a GPU carries inference",
+# and it was measured on Metal, where an interim arrives while the sentence is
+# still being spoken. That premise does not hold for every GPU backend, so the
+# backends whose interim behaviour has actually been measured say so here and
+# the rest fall through to the accelerated() rule.
+#
+#   mlx-whisper  "tiny.en"  SS-077/SS-082 on M-series: the interim pass was
+#                           61-72% of all inference, and moving the anchor
+#                           window from "main" to "off" took the realtime
+#                           factor 0.869 -> 0.256 with the spoken-to-card
+#                           median flat. A small interim model keeps the live
+#                           word feed for a fraction of that.
+#
+#   whisper.cpp  "off"      SS-090 on a Radeon 680M, large-v3-turbo, the same
+#                           420 s anchor window. With interims off the backend
+#                           runs at realtime factor 0.424/0.426. Letting SS-082
+#                           turn them on took it to 0.943 - per-chunk p95 1.225,
+#                           over the line - with interim passes at 215.4 s of
+#                           inference against the finals' 180.7 s, i.e. 54.4% of
+#                           all inference and more than the finals themselves,
+#                           and late frames 8-17 -> 64. Finals were unharmed
+#                           (2.762 s vs 2.743/2.768 p50), so this is not a
+#                           latency regression; it is three-quarters of the
+#                           headroom the GPU just bought.
+#
+#                           And the interim does not arrive in time to be what
+#                           an interim is for: first interim 6.049 s after
+#                           speech start against SS-078's <= 1.0 s target, on a
+#                           6.77 s median chunk - so it lands about when the
+#                           chunk is cut, with the final 2.76 s behind it. The
+#                           loop is single-threaded and each final holds it for
+#                           ~2.4 s, so interim passes queue behind finals: 395
+#                           ran, and every utterance's first one was late.
+#
+#                           If that queueing is ever fixed so an interim can
+#                           pre-empt or run alongside a final, re-measure and
+#                           revisit this entry - tiny.en may well be affordable
+#                           here once it can actually land early.
+PARTIAL_MODE_BY_BACKEND = {
+    "mlx-whisper": "tiny.en",
+    "whisper.cpp": "off",
+}
+
 
 def default_partial_mode() -> str:
     """The interim mode this machine should start in (SS-082).
@@ -63,8 +107,20 @@ def default_partial_mode() -> str:
     So CPU-only starts "off" and the operator gets `latency_warning` telling
     them the machine cannot keep up with the speaker.
 
+    SS-090: backends whose interim behaviour has been measured are named in
+    PARTIAL_MODE_BY_BACKEND and answer from there. The accelerated() rule below
+    is the fallback for the rest — today that is faster-whisper, on CUDA or on
+    CPU, which SS-090 did not change.
+
     An explicit choice in Settings still wins; see apply_persisted_partials.
     """
+    try:
+        explicit = PARTIAL_MODE_BY_BACKEND.get(whisper_engine.selected_backend())
+        if explicit is not None:
+            return explicit
+    except Exception:  # never let backend selection stop the sidecar starting
+        logger.exception("could not tell which backend will carry inference")
+        return "off"
     try:
         return "tiny.en" if whisper_engine.accelerated() else "off"
     except Exception:  # never let a backend probe stop the sidecar starting

@@ -18,9 +18,19 @@ async def start_pipeline() -> "asyncio.Task":
 
     # State what the transcription engine will load, before anything else can
     # obscure it (SS-065). One greppable line; the model itself loads lazily.
-    from engine.transcription.whisper_engine import log_engine_configuration
+    from engine.transcription.whisper_engine import (
+        log_engine_configuration,
+        start_backend_probe,
+    )
 
     log_engine_configuration()
+
+    # SS-090: on a machine whose GPU has never been timed, race the backends in
+    # the background and remember the winner. Deliberately not awaited and
+    # deliberately not acted on this run — the verdict applies at the next
+    # start, so a benchmark never sits in front of the first service of a
+    # Sunday morning, and the engine is never swapped mid-stream.
+    start_backend_probe()
 
     # Restore the detector before capture can start. The renderer also sends
     # its locally persisted value when it connects, keeping both processes in sync.
