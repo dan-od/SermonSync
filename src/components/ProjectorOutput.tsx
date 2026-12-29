@@ -1,5 +1,6 @@
 import { DEFAULT_TRANSITIONS } from "../lib/transitions";
 import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { postProjectorChannelMessage, subscribeProjectorChannel } from "../lib/projectorChannel";
 import { useTemplateStore } from "../stores/templateStore";
@@ -39,7 +40,66 @@ function snapshotKey(snapshot: ProjectorOutputSnapshot) {
   ].join("|");
 }
 
+/**
+ * SS-091: the way back out of the output window.
+ *
+ * The projector has no chrome by design — a congregation must never see a
+ * title bar — and since it now takes the whole display on macOS it can cover
+ * the operator's own screen when there is only one. Escape closes it; the
+ * operator console already watches for that close and returns its output
+ * status to "closed", so the Output Window menu item and the projector desk
+ * both come back to life on their own.
+ *
+ * The hint is shown for a few seconds when the window opens and then never
+ * again, so it cannot end up projected over a service.
+ */
+function useProjectorEscape(): boolean {
+  const [showHint, setShowHint] = useState(true);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      void getCurrentWindow().close().catch(() => undefined);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const hintTimer = window.setTimeout(() => setShowHint(false), 4000);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.clearTimeout(hintTimer);
+    };
+  }, []);
+
+  return showHint;
+}
+
+function ProjectorEscapeHint() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        bottom: 24,
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: 9999,
+        padding: "8px 16px",
+        borderRadius: 999,
+        background: "rgba(0, 0, 0, 0.62)",
+        color: "rgba(255, 255, 255, 0.86)",
+        fontFamily: "var(--font-mono, ui-monospace, monospace)",
+        fontSize: 11,
+        letterSpacing: "0.06em",
+        pointerEvents: "none",
+      }}
+    >
+      PRESS ESC TO CLOSE THE OUTPUT WINDOW
+    </div>
+  );
+}
+
 export function ProjectorOutput() {
+  const showEscapeHint = useProjectorEscape();
   const [snapshot, setSnapshot] = useState<ProjectorOutputSnapshot>(EMPTY_SNAPSHOT);
   const [audioProgress, setAudioProgress] = useState<ProjectorAudioProgress | null>(null);
   const activeOverlay = snapshot.overlays?.at(-1);
@@ -98,6 +158,7 @@ export function ProjectorOutput() {
         playback={snapshot.playback}
         audioProgress={audioProgress?.path === snapshot.media?.path ? audioProgress : null}
       />
+      {showEscapeHint ? <ProjectorEscapeHint /> : null}
     </main>
   );
 }

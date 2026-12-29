@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { MAC_TRAFFIC_LIGHT_INSET, USE_NATIVE_WINDOW_CONTROLS, isMacOS } from "../../lib/platform";
+import { MAC_TRAFFIC_LIGHT_INSET, isMacOS } from "../../lib/platform";
 import { IconLogIn, IconPlusCircle } from "./icons";
 import { LoginPane } from "./LoginPane";
 import { RegisterPane } from "./RegisterPane";
@@ -9,33 +9,29 @@ import { INITIAL_BRANCH_DIRECTORY, type BranchAccount } from "./types";
 
 type AuthTab = "login" | "register";
 
+/**
+ * SS-091: the sign-in screen shares the main window, so it shares its chrome
+ * too. It no longer draws its own minimize / maximize / close buttons — the OS
+ * draws them, in the right place for the platform. All this bar still does is
+ * carry the app's name and stay draggable under the macOS traffic lights.
+ */
 function AuthTitleBar() {
-  const [isMaximized, setIsMaximized] = useState(false);
   const isTauriWindow = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  const showCustomControls = isTauriWindow && !USE_NATIVE_WINDOW_CONTROLS;
   const macInset = isTauriWindow && isMacOS();
 
-  const handleWindowAction = async (action: "minimize" | "maximize" | "close") => {
-    if (!isTauriWindow) return;
-    const appWindow = getCurrentWindow();
-    if (action === "minimize") await appWindow.minimize();
-    if (action === "maximize") {
-      await appWindow.toggleMaximize();
-      setIsMaximized(await appWindow.isMaximized());
-    }
-    if (action === "close") await appWindow.close();
-  };
+  const isDragSurface = (target: EventTarget | null) =>
+    target instanceof HTMLElement && !target.closest("button");
 
   return (
     <header
       onMouseDown={(event) => {
-        if (isTauriWindow && event.button === 0 && !(event.target as HTMLElement).closest("button")) {
+        if (isTauriWindow && event.button === 0 && isDragSurface(event.target)) {
           void getCurrentWindow().startDragging();
         }
       }}
       onDoubleClick={(event) => {
-        if (isTauriWindow && !(event.target as HTMLElement).closest("button")) {
-          void handleWindowAction("maximize");
+        if (isTauriWindow && isDragSurface(event.target)) {
+          void getCurrentWindow().toggleMaximize().catch(() => undefined);
         }
       }}
       style={{
@@ -57,25 +53,6 @@ function AuthTitleBar() {
       <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em" }}>
         SermonSync
       </span>
-      {showCustomControls ? (
-        <div style={{ display: "flex", gap: "2px" }}>
-          {([
-            ["minimize", "−"],
-            ["maximize", isMaximized ? "❐" : "□"],
-            ["close", "×"],
-          ] as const).map(([action, glyph]) => (
-            <button
-              key={action}
-              type="button"
-              aria-label={action}
-              onClick={() => void handleWindowAction(action)}
-              className={`auth-window-button${action === "close" ? " auth-window-button--close" : ""}`}
-            >
-              {glyph}
-            </button>
-          ))}
-        </div>
-      ) : null}
     </header>
   );
 }

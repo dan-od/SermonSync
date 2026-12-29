@@ -4,6 +4,7 @@ import { type BranchAccount } from "./components/Auth/types";
 import { LaunchScreen } from "./components/Launch/LaunchScreen";
 import { TranscriptTimelinePanel } from "./components/TranscriptTimelinePanel";
 import { AppLayout } from "./components/layout/AppLayout";
+import type { SettingsTabId } from "./components/Settings/SettingsPanel";
 import { EngineFailureBanner } from "./components/layout/EngineFailureBanner";
 import type { LibraryNavigationHandler, LibraryTab, ScriptureSearchMode } from "./components/Library/types";
 import { useConfigStore, useProjectorStore, useScriptureNavigatorStore, useSessionStore, useTemplateStore, useTranscriptionStore } from "./stores";
@@ -27,6 +28,7 @@ import { useOutputTargets } from "./app/useOutputTargets";
 import { useProjectorOutputBridge } from "./app/useProjectorOutputBridge";
 import { useDisplayManagement } from "./app/useDisplayManagement";
 import { useHeaderProps, useStatusProps } from "./app/useShellProps";
+import { useAppMenu } from "./app/useAppMenu";
 import { useSuggestionHandlers } from "./app/useSuggestionHandlers";
 import { useThemeAttribute } from "./app/useThemeAttribute";
 import { useCardVersionSync } from "./app/useCardVersionSync";
@@ -75,6 +77,7 @@ function App() {
   const [selectedLibrarySong, setSelectedLibrarySong] = useState<Song | null>(null);
   const [activeCue, setActiveCue] = useState<LibraryScheduleItem | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId | undefined>(undefined);
   const [hasOpenedSettings, setHasOpenedSettings] = useState(false);
   const [showLaunchScreen, setShowLaunchScreen] = useState(true);
   const [authenticatedBranch, setAuthenticatedBranch] = useState<BranchAccount | null>(null);
@@ -161,7 +164,25 @@ function App() {
     libraryNavigationRef,
   });
 
-  const headerProps = useHeaderProps({ handleFeedOverrideChange, setIsSummaryOpen, setHasOpenedNotes, setIsNotesOpen, setHasOpenedSettings, setIsSettingsOpen, setIsPresetDownloadsOpen });
+  const headerProps = useHeaderProps({ handleFeedOverrideChange, setIsSummaryOpen, setHasOpenedSettings, setIsSettingsOpen });
+
+  // SS-091: one menu definition drives the macOS system menu bar and the
+  // in-window strip Windows and Linux keep.
+  const openSettingsTab = useCallback((tab?: SettingsTabId) => {
+    setSettingsTab(tab);
+    setHasOpenedSettings(true);
+    setIsSettingsOpen(true);
+  }, []);
+  const appMenu = useAppMenu({
+    openSummary: () => setIsSummaryOpen(true),
+    openNotes: () => {
+      setHasOpenedNotes(true);
+      setIsNotesOpen(true);
+    },
+    openSettings: openSettingsTab,
+    openPresetDownloads: () => setIsPresetDownloadsOpen(true),
+    setFeedOverride: handleFeedOverrideChange,
+  }, Boolean(authenticatedBranch));
   const activeModelProvider = useActiveModelProvider();
   const statusProps = useStatusProps({ audio, engine, activeModelProvider });
 
@@ -204,7 +225,7 @@ function App() {
     <>
       <style>{shellReset}</style>
       <AppLayout
-        header={headerProps}
+        header={{ ...headerProps, appMenu }}
         alert={engineLoadError ? <EngineFailureBanner error={engineLoadError} /> : null}
         status={statusProps}
         leftPanel={
@@ -233,6 +254,7 @@ function App() {
       <AppModals
         hasOpenedSettings={hasOpenedSettings}
         isSettingsOpen={isSettingsOpen}
+        settingsTab={settingsTab}
         setIsSettingsOpen={setIsSettingsOpen}
         isSummaryOpen={isSummaryOpen}
         setIsSummaryOpen={setIsSummaryOpen}

@@ -6,6 +6,7 @@ import {
 } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 
+import { isMacOS } from "./platform";
 import { useProjectorStore } from "../stores/projectorStore";
 import type { DisplayInfo, ProjectorOutputSnapshot } from "../types/state";
 import { postProjectorChannelMessage, subscribeProjectorChannel } from "./projectorChannel";
@@ -281,6 +282,25 @@ function displayFingerprint(display: DisplayInfo) {
   return `${display.id}:${display.x}:${display.y}:${display.width}:${display.height}:${display.scaleFactor}`;
 }
 
+/**
+ * SS-091: on macOS, covering the monitor's bounds is not enough — the menu bar
+ * and the Dock still composite over an ordinary window, so a congregation sees
+ * the operator's Dock across the bottom of the slide. Native full screen is the
+ * only way to take the whole display. Linux has its own path through
+ * `place_projector_window` (GTK `fullscreen_on_monitor`), and on Windows a
+ * borderless window at the monitor's exact bounds already covers the taskbar.
+ */
+async function enterNativeFullscreen(outputWindow: WebviewWindow) {
+  if (!isMacOS()) return;
+  try {
+    await outputWindow.setFullscreen(true);
+  } catch (error) {
+    // A projector that covers the display but not the menu bar still works;
+    // never let this take the output down.
+    console.warn("[projector] could not enter full screen", error);
+  }
+}
+
 async function positionOutputWindow(display: DisplayInfo) {
   await invoke<boolean>("place_projector_window", {
     x: display.x,
@@ -357,6 +377,7 @@ async function performOpenProjectorOutput(display: DisplayInfo | null): Promise<
     if (created && outputBridgeActive) await waitForProjectorOutputReady(readySignal);
     await publishProjectorSnapshot();
     await outputWindow.show();
+    await enterNativeFullscreen(outputWindow);
     if (closeListenerId !== outputCloseListenerId) return;
     lastAppliedDisplayFingerprint = fingerprint;
     store.setOutputStatus("connected");

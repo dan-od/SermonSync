@@ -8,19 +8,13 @@ import type { useEngineStatus } from "./useEngineStatus";
 export function useHeaderProps({
   handleFeedOverrideChange,
   setIsSummaryOpen,
-  setHasOpenedNotes,
-  setIsNotesOpen,
   setHasOpenedSettings,
   setIsSettingsOpen,
-  setIsPresetDownloadsOpen,
 }: {
   handleFeedOverrideChange: (mode: ReturnType<typeof useProjectorStore.getState>["feedOverride"]) => void;
   setIsSummaryOpen: (open: boolean) => void;
-  setHasOpenedNotes: (opened: boolean) => void;
-  setIsNotesOpen: (open: boolean) => void;
   setHasOpenedSettings: (opened: boolean) => void;
   setIsSettingsOpen: (open: boolean) => void;
-  setIsPresetDownloadsOpen: (open: boolean) => void;
 }) {
   const theme = useConfigStore((s) => s.theme);
   const setTheme = useConfigStore((s) => s.setTheme);
@@ -44,15 +38,10 @@ export function useHeaderProps({
     onSessionEnd: sessionEnd,
     onSync: () => undefined,
     onOpenSummary: () => setIsSummaryOpen(true),
-    onOpenNotes: () => {
-      setHasOpenedNotes(true);
-      setIsNotesOpen(true);
-    },
     onOpenSettings: () => {
       setHasOpenedSettings(true);
       setIsSettingsOpen(true);
     },
-    onOpenPresetDownloads: () => setIsPresetDownloadsOpen(true),
   } as unknown as Parameters<typeof AppLayout>[0]["header"];
 }
 

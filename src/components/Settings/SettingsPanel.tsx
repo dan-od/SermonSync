@@ -72,6 +72,13 @@ const TABS: { id: SettingsTabId; label: string; icon: ReactElement }[] = [
 
 export interface SettingsPanelProps {
   open: boolean;
+  /**
+   * SS-091: the tab to show when the panel opens. The menu's "Show Logs" and
+   * "Documentation" items are only real items because they can land on a tab;
+   * without this they would open Settings on General and leave the operator to
+   * find the rest themselves.
+   */
+  initialTab?: SettingsTabId;
   onClose: () => void;
   uiTheme: UiTheme;
   onUiThemeChange: (theme: UiTheme) => void;
@@ -93,6 +100,7 @@ function isTauriRuntime() {
 
 export function SettingsPanel({
   open,
+  initialTab,
   onClose,
   uiTheme,
   onUiThemeChange,
@@ -107,8 +115,20 @@ export function SettingsPanel({
   onAudioChannelChange,
   onVadSensitivityChange,
 }: SettingsPanelProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
-  const [visitedTabs, setVisitedTabs] = useState<Set<SettingsTabId>>(() => new Set(["general"]));
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab ?? "general");
+  const [visitedTabs, setVisitedTabs] = useState<Set<SettingsTabId>>(() => new Set([initialTab ?? "general"]));
+  // SS-091: the panel stays mounted between openings, so a menu item asking for
+  // a particular tab ("Show Logs", "Documentation") has to re-aim it on each
+  // opening, not only on first mount. Derived during render rather than in an
+  // effect so the first paint is already on the right tab.
+  const [lastTabRequest, setLastTabRequest] = useState<{ open: boolean; tab?: SettingsTabId }>({ open, tab: initialTab });
+  if (lastTabRequest.open !== open || lastTabRequest.tab !== initialTab) {
+    setLastTabRequest({ open, tab: initialTab });
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+      setVisitedTabs((previous) => previous.has(initialTab) ? previous : new Set(previous).add(initialTab));
+    }
+  }
   const [panelState, setPanelState] = useState<SettingsPanelState>(loadPanelState);
   const [nativePersistenceReady, setNativePersistenceReady] = useState(() => !isTauriRuntime());
 
@@ -213,6 +233,7 @@ export function SettingsPanel({
       return new Set(previous).add(tabId);
     });
   };
+
 
   return (
     <div

@@ -1,25 +1,4 @@
 export const headerChrome = `
-    .ss-header-win {
-      display: grid;
-      place-items: center;
-      width: 22px;
-      height: 22px;
-      border: none;
-      background: transparent;
-      color: var(--fg-muted);
-      cursor: pointer;
-      line-height: 1;
-      transition: background-color 0.15s ease, color 0.15s ease;
-    }
-    .ss-header-win:hover {
-      background: var(--color-primary-muted);
-      color: var(--fg-base);
-    }
-    .ss-header-win--danger:hover {
-      background: var(--color-error);
-      color: var(--fg-on-accent);
-    }
-
     .ss-header-override {
       display: flex;
       align-items: center;
@@ -174,6 +153,15 @@ export const headerChrome = `
     .ss-menubar-item:focus-visible {
       outline: none;
       background: var(--color-primary-muted);
+    }
+    /* SS-091: a menu item whose action is unavailable right now reads as
+       unavailable rather than silently doing nothing. */
+    .ss-menubar-item:disabled {
+      color: var(--fg-subtle);
+      cursor: default;
+    }
+    .ss-menubar-item:disabled:hover {
+      background: transparent;
     }
     .ss-menubar-check {
       width: 12px;
