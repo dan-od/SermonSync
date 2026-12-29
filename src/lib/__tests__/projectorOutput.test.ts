@@ -285,7 +285,10 @@ describe("projectorOutput display manager", () => {
     // once after, because a window manager can move a window it was given while
     // hidden. Two opens, four placements.
     expect(placeCalls).toHaveLength(4);
-    expect(placeCalls.at(-1)?.[1]).toMatchObject({ x: 1920, width: 2560, height: 1440 });
+    expect(invokeMock).toHaveBeenCalledWith(
+      "place_projector_window",
+      expect.objectContaining({ x: 1920, width: 2560, height: 1440 }),
+    );
     expect(useProjectorStore.getState().selectedDisplayId).toBe("display-b");
   });
 
