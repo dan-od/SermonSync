@@ -283,21 +283,29 @@ function displayFingerprint(display: DisplayInfo) {
 }
 
 /**
- * SS-091: on macOS, covering the monitor's bounds is not enough — the menu bar
- * and the Dock still composite over an ordinary window, so a congregation sees
- * the operator's Dock across the bottom of the slide. Native full screen is the
- * only way to take the whole display. Linux has its own path through
- * `place_projector_window` (GTK `fullscreen_on_monitor`), and on Windows a
- * borderless window at the monitor's exact bounds already covers the taskbar.
+ * SS-091: on macOS, covering the monitor's bounds is not enough — the Dock and
+ * the menu bar still composite over an ordinary window, so a congregation sees
+ * the operator's Dock across the bottom of the slide.
+ *
+ * Raising the window above them, not native full screen, is the fix. The output
+ * window is borderless and non-resizable, and macOS will not give such a window
+ * native full screen: asking moved it a screen-height off the display instead of
+ * filling it. `setAlwaysOnTop` puts it on the floating window level, which is
+ * above both the Dock and the menu bar, and it neither resizes the window nor
+ * drags it into a Space of its own.
+ *
+ * Linux has its own path through `place_projector_window` (GTK
+ * `fullscreen_on_monitor`), and on Windows a borderless window at the monitor's
+ * exact bounds already covers the taskbar.
  */
-async function enterNativeFullscreen(outputWindow: WebviewWindow) {
+async function raiseAboveSystemChrome(outputWindow: WebviewWindow) {
   if (!isMacOS()) return;
   try {
-    await outputWindow.setFullscreen(true);
+    await outputWindow.setAlwaysOnTop(true);
   } catch (error) {
-    // A projector that covers the display but not the menu bar still works;
-    // never let this take the output down.
-    console.warn("[projector] could not enter full screen", error);
+    // A projector that covers the display but sits under the Dock still shows
+    // the service; never let this take the output down.
+    console.warn("[projector] could not raise the output window", error);
   }
 }
 
@@ -377,7 +385,7 @@ async function performOpenProjectorOutput(display: DisplayInfo | null): Promise<
     if (created && outputBridgeActive) await waitForProjectorOutputReady(readySignal);
     await publishProjectorSnapshot();
     await outputWindow.show();
-    await enterNativeFullscreen(outputWindow);
+    await raiseAboveSystemChrome(outputWindow);
     if (closeListenerId !== outputCloseListenerId) return;
     lastAppliedDisplayFingerprint = fingerprint;
     store.setOutputStatus("connected");

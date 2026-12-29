@@ -44,29 +44,43 @@ function snapshotKey(snapshot: ProjectorOutputSnapshot) {
  * SS-091: the way back out of the output window.
  *
  * The projector has no chrome by design — a congregation must never see a
- * title bar — and since it now takes the whole display on macOS it can cover
- * the operator's own screen when there is only one. Escape closes it; the
- * operator console already watches for that close and returns its output
- * status to "closed", so the Output Window menu item and the projector desk
- * both come back to life on their own.
+ * title bar — and it is raised above the Dock and the menu bar, so on a
+ * one-screen setup it covers the operator's own console. Escape closes it; the
+ * operator console already watches for that close and returns its output status
+ * to "closed", so File > Close Output Window and the projector desk both come
+ * back to life on their own.
  *
- * The hint is shown for a few seconds when the window opens and then never
- * again, so it cannot end up projected over a service.
+ * The window is created unfocused and never takes focus on its own — stealing
+ * focus mid-service would be worse than the problem — so its keydown handler
+ * only hears Escape once something has focused it. A click does that, which is
+ * why the hint comes back on every click as well as for the first few seconds
+ * after it opens: click the screen, read the hint, press Escape. It is never
+ * on screen for more than a few seconds at a time, so a congregation does not
+ * end up reading it.
  */
+const HINT_MS = 4000;
+
 function useProjectorEscape(): boolean {
   const [showHint, setShowHint] = useState(true);
 
   useEffect(() => {
+    let timer = window.setTimeout(() => setShowHint(false), HINT_MS);
+    const showAgain = () => {
+      window.clearTimeout(timer);
+      setShowHint(true);
+      timer = window.setTimeout(() => setShowHint(false), HINT_MS);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       void getCurrentWindow().close().catch(() => undefined);
     };
     window.addEventListener("keydown", onKeyDown);
-    const hintTimer = window.setTimeout(() => setShowHint(false), 4000);
+    window.addEventListener("pointerdown", showAgain);
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
-      window.clearTimeout(hintTimer);
+      window.removeEventListener("pointerdown", showAgain);
     };
   }, []);
 
